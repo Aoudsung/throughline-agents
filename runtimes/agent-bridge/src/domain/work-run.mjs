@@ -3,7 +3,7 @@ import path from "node:path";
 import { rootCommandRules } from "./model.mjs";
 import { normalizeReviewPacket } from "../core/review-packet.mjs";
 import { validateWriteRootExclusivity } from "./intake.mjs";
-import { collaborationSessionAttested, expandDynamicCollaborationTrack } from "./collaboration-playbook.mjs";
+import { collaborationSessionAttested, expandDynamicCollaborationTrack, reviewFinding, verifyFindingCoverage } from "./collaboration-playbook.mjs";
 import { normalizeComparisonProtocol, validateComparisonEvidence } from "./comparison-evidence.mjs";
 import {
   acceptanceRecipient, coordinator, coordinatorBinding, memberBinding, notifyWorkBoardPost, notifyWorkRunAcceptance,
@@ -1025,6 +1025,8 @@ function accept(engine, task, run, args) {
   if (missing.length) throw new Error(`Acceptance is missing evidence for ${missing.map(req => req.requirementId).join(", ")}`);
   const allSupported = [...coverage.values()].every(assessment => assessment === "supported");
   if (!partial && !allSupported) throw new Error("Complete acceptance requires every requirement to be supported");
+  if (!partial) verifyFindingCoverage(run.collaboration, steps.get(run.collaboration?.finalStepId)?.receipt,
+    requirementEvidence.flatMap(item => item.evidenceRefs));
   if (partial && allSupported && run.status === "awaiting_acceptance") {
     throw new Error("Partial acceptance requires an undelivered step or an unresolved requirement");
   }
@@ -1102,6 +1104,7 @@ function researchProposal(value) {
 }
 
 function observedCheck(run, step, value) {
+  const finding = reviewFinding(run.collaboration, run.steps, step, value, step.receipt.evidenceRefs);
   if (value == null) {
     if (run.collaboration?.requestedStrategy?.requireChecks && isCheck(step)) {
       throw new Error("This check requires check.test and check.observed. Use blocked if the test is unavailable.");
@@ -1113,6 +1116,7 @@ function observedCheck(run, step, value) {
   if (test === observed) throw new Error("The observation must describe the result of the test");
   const inputs = byId(run.steps, "stepId");
   return { test, observed, ...(value.alternative != null && { alternative: required(value.alternative, "check.alternative") }),
+    ...(finding && { finding }),
     ...(run.collaboration?.route === "discovery" && step.stepId === "recommendation" &&
       value.proposal != null && { proposal: researchProposal(value.proposal) }),
     inputs: step.dependsOn.map(stepId => {

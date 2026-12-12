@@ -32,6 +32,14 @@ The objective matters. A fixed pair at 3 and 9 detects six of the ten complete w
 
 This is a constructed example. Field performance and priority in the literature remain open. [Reproduce the finite comparison](../runtimes/agent-bridge/test/test-discovery-example.mjs) by running `node --test runtimes/agent-bridge/test/test-discovery-example.mjs` from the checkout.
 
+## What changes the decision
+
+For a registered research question, the Lead may use `probe.impact` to describe the scientific conclusion at stake. Such questions take priority in `focus` over routine work with many dependents. Other evidence holds and rechecks stay visible. No additional form is required from the user.
+
+The default is an inline answer with evidence and a reproducible check. An old request for a report stays with that task. A PDF or HTML source may contain decisive evidence without creating any obligation to generate another file.
+
+In new research plans with `collaboration.brief.requireFinding`, the Lead uses the existing final check to explain how one current source changes the answer. The Bridge records the source step and version. A derivation, experimental design, source check or null observation can be useful at the appropriate stage. The protocol checks provenance. Reviewers still need to assess significance, originality, reasoning and experimental adequacy. See the [handoff protocol](../skills/codex-research-orchestrator/references/work-modes.md).
+
 ## Preview or run
 
 From the full checkout, use a preview for a local inspection without model calls or database creation.

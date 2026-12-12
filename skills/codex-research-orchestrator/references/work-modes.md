@@ -2,7 +2,7 @@
 
 ## 主控替用户完成交接
 
-先选交付物。一个结果需要挑战和打磨用 Boost，几份独立产物需要合并用 Swarm，有上游版本和交付依赖用 Teamwork。用户明确指定时沿用其选择。能在当下查清的前置问题先查，用户无需选择角色或填写协议。
+先问哪个未知会改变最重要的科研判断。用 Boost 挑战候选机制，用 Swarm 对照不同来源或竞争预测，用 Teamwork 让前一步证据决定下一步投入。用户明确指定时沿用其选择。能在当下查清的前置问题先查，用户无需选择角色或填写协议。
 
 | 环节 | compact MCP | 完整 Lead 或 worker MCP |
 |---|---|---|
@@ -21,7 +21,9 @@
 6. **用结果推动下一步。** 正常交付用 `delivered`。检查、整合及终验提供 `check: {test, observed}`，附可选的 `alternative`。例如 `{"test":"按旧版地域占比重算两版失败率","observed":"同权重下新版从 2.75% 升至 3.21%","alternative":"保留原始样本降幅，撤回推广建议"}`。系统自动记录上游版本。材料不足用 `blocked`，在摘要写出缺口及解除条件。解决后原成员提交 `progress` 请求恢复，确认就绪后再工作。用户无需催全队。上游违反验收条件用 `counterexample` 指出目标 step、描述和证据，改进建议不冒充失败。主控可用 `revise` 和 `sourceRefs` 要求修改已交结果。
 7. **主控接续和验收。** `resume` 查 `readySteps`、`bindingNeeded` 和 `blockers`。已有工作进行中也检查能否同时绑定空缺。遇到 `resume_bound_workers`，只恢复 `resumeTargets` 指向的真实会话，附根 ID、步骤和版本。新增 Swarm 产物默认接到整合步骤，特殊依赖用 `beforeStepIds` 指定。用 `handoff_lead` 交给独立、只读、已绑定的新主控，不能交给实质作者或终验的直接上游。核对每项要求与当前证据，完成 `lead-check` 后另行验收。部分交付保留缺口，向用户明确可用范围。Teamwork 计划中给可独立验收的要求设 `milestoneId`。该阶段全部核验通过后，部分结案可引用其当前出口回执。完整验收仍需终验。
 
-旧运行和未启用 `requireChecks` 的调用保留原回执格式。不要给旧运行强加新版字段。新版的 `improvement` 默认开启检查。技能与运行时应配套安装。旧版工具不支持时用下方项目 CLI，仍不可用则明确缺口，仅在可用会话和已获授权内继续。
+新计划的 `collaboration.brief.requireFinding` 为真时，主控在 `lead-check` 亲自核对一个能改变结论的依据。复用 `inputs` 或 `sourceInputs` 中的当前引用，把它放在终验的证据列表首位，验收时至少有一项要求引用它。在已有 `check.test` 和 `check.observed` 旁给出 `check.finding`，例如 `{"basis":"derivation","implication":"反例推翻了无条件保证，保留有界噪声下的命题并重推上界。"}`。`basis` 取值为 `source`、`derivation`、`design`、`observation`。早期设计可以说明什么结果将区分解释，实测阴性可以说明排除了什么。主控核对依据的内容，检查排版不能证明科研主张。旧运行沿用原约定。
+
+默认在对话中说明结论、证据位置、复现方法和还需解决的问题。仅当本次用户明确要求时，才安排 PDF、HTML、幻灯片、可视化等额外交付。历史交付请求和输入文档不授权生成新文件。研究所需的代码、原始数据和记录照常维护。技能与运行时应配套安装。旧版工具不支持时用下方项目 CLI，仍不可用则明确缺口，仅在可用会话和已获授权内继续。
 
 
 项目允许自动唤醒时，可在 `open`、已绑定宿主会话的 `bridge_claim_task` 或经验证后补绑定的 `bind` 中传 `autoWakeup: true`。已明确获准的传输可用 `wakeupDriver` 指定。路由使用真实会话，保留原有配置；无可用传输时保留收件箱消息。`resume` 的 `readySteps[].handoff` 给出步骤版本和投递状态。`queued`、`dispatching` 和 `host_accepted` 记录传输进展，`consumed` 表示成员读过通知，`working` 来自该版本的工作回执。看到 `resume_bound_workers`，或宿主确认成员已空闲且当前版本还有工作，主控应使用派工时记录的真实代理标识发起原生 follow-up，带上 `taskId`、`runId`、`stepId` 和 `stepVersion`，让同一成员读取返修证据并完成回执。原生宿主要求恢复该会话时，使用获准的恢复入口。原会话不可恢复时，通过已授权的成员重绑或转派安排具备相同权限的真实会话。用户无需转发任务。暂停期间等候解除暂停。

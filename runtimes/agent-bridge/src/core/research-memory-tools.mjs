@@ -16,7 +16,7 @@ const schemas = {
     required: ['kind', 'title', 'summary', 'scope', 'body'],
     properties: {
       kind: { type: 'string', enum: kinds }, title: string, summary: string, scope: string, body: string,
-      probe: { type: 'object', description: 'Question branches or an evidence-backed decision. See research-focus.md.' },
+      probe: { type: 'object', description: 'Question (optional impact) or decision. See research-focus.md.' },
       author: string, topic: string, round: string, origin: string, external_key: string, object_key: string,
       aliases: { type: 'array', items: string }, claim_status: { type: 'string', enum: ['conjecture', 'derived', 'supported', 'refuted'] },
       depends_on: ids, relations: { type: 'array', items: { type: 'object', additionalProperties: false,

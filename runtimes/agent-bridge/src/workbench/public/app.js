@@ -2015,7 +2015,8 @@ function workRunDagMarkup(run, members) {
     if (step.blocker?.summary) receiptParts.push(step.blocker.summary);
     if (step.receipt?.summary) receiptParts.push(step.receipt.summary);
     if (step.receipt?.check) {
-      const { test, observed, alternative } = step.receipt.check;
+      const { test, observed, alternative, finding } = step.receipt.check;
+      if (finding?.implication) receiptParts.push(finding.implication);
       if (test || observed) receiptParts.push([test, observed].filter(Boolean).join(' → '));
       if (alternative) receiptParts.push(`Alternative: ${alternative}`);
     }
@@ -2084,6 +2085,7 @@ function proposalMarkup(run) {
   const decision = Object.hasOwn(decisions, proposal.decision) ? decisions[proposal.decision] : '';
   const review = steps.find(step => step.stepId === 'lead-check');
   const reviewed = review?.status === 'delivered' && (review.receipt?.check?.observed || review.receipt?.summary);
+  const finding = review?.receipt?.check?.finding;
   const details = [
     ['reason',say('Why this decision','建议理由')],
     ['impact',say('Research value','研究价值')],
@@ -2104,6 +2106,7 @@ function proposalMarkup(run) {
   return `<section class="inspector-section research-proposal" id="research-proposal">
     <header><h3>${say('Research proposal','科研提案')}</h3><strong>${decision}</strong></header>
     <h4>${esc(proposal.question || receipt.summary)}</h4>
+    ${finding?.implication ? `<p><strong>${say('What the evidence changes','证据改变了什么判断')}</strong> ${esc(finding.implication)}</p>` : ''}
     <p class="hint">${reviewed ? say('Lead review recorded. The proposal describes a hypothesis to test.', '已记录负责人复核意见。提案中的假设有待检验。') : say('Proposal submitted for review.', '已记录提案，等待复核。')}</p>
     <dl>${details.filter(([key])=>proposal[key]).map(([key,label])=>`<dt>${label}</dt><dd>${esc(proposal[key])}</dd>`).join('')}</dl>
     ${alternatives.length ? `<h4>${say('Other ideas considered','其他候选方向')}</h4><ul>${alternatives.map(item=>`<li><strong>${esc(item.idea)}</strong><p>${esc(item.reason)}</p></li>`).join('')}</ul>` : ''}
@@ -2392,8 +2395,8 @@ function discoveryRequest(data) {
     [say('Possible disproof','可能推翻假设的结果'), data.disproof?.trim()]
   ].filter(([,value]) => value).map(([heading, value]) => heading + '\n' + value);
   const instructions = say(
-    'Compare promising research ideas against the closest prior work. Identify what remains unsolved, what can be improved and why the difference matters. Contrast competing mechanisms and predictions. Run a cheap read-only check where possible, describe the most informative next experiment and cite your sources. If a mechanism fails, keep the question and derive a new prediction. Recommend a direction to pursue, a focused probe or a new mechanism to explore. Deliver a research proposal.',
-    '对照最接近的前人工作，比较有潜力的研究方向。找出仍未解决的问题、可改进的环节，说明新意和研究价值。比较竞争机制及各自预测，先用可用资料做力所能及的只读检验。如果某个解释被推翻，保留有价值的问题，提出新机制和不同的预测。列出依据，提出值得推进的方向、先做的小试验或可探索的新机制，形成科研提案。');
+    'Choose the most consequential open question. Explain the advance over the closest prior work, test the weakest inference and contrast rival predictions under matched conditions. Run a cheap read-only check where possible. Use counterexamples to improve the explanation. Return the proposal here with sources, a reproducible check and the most informative next experiment. Only create extra deliverables on explicit request.',
+    '选出最值得研究的问题，说明比最接近的工作推进了什么。检验最薄弱的推导，在相同条件下区分竞争解释。先做可行的只读验证，利用反例改进机制。直接在回复中给出研究方案、证据、复现方法和最有价值的下一项实验。仅在用户明确要求时制作额外交付物。');
   const title = Array.from((bottleneck || field).replace(/\s+/g,' ')).slice(0,76).join('');
   const prompt = '/discover ' + [...materials, focus?.[3], instructions].filter(Boolean).join('\n\n');
   return {title, prompt, collaborationMode:'teamwork', readRoots:['.'], writeRoots:[]};

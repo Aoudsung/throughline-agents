@@ -15,6 +15,8 @@ Run any small checks you can and recommend one decisive experiment.
 
 [![Throughline research workspace showing a question, a sample proposal and its supporting work](docs/images/workbench-overview.png)](docs/workbench.md)
 
+**Expect a direct answer in the conversation.** The team prioritizes the significance of the question, originality of the advance, rigor of the argument and the power of the experiment to distinguish explanations. You get the conclusion, its evidence and a reproducible check. Extra PDFs, HTML pages, slides and visualizations require an explicit request for the current task. Necessary research code, data and records remain in scope.
+
 ## What if someone has already done it?
 
 Suppose a team finds a paper showing that more long examples improve performance. That result suggests a stronger control and a new question. **With the same examples and training budget, does their order change how well a model uses distant information?**

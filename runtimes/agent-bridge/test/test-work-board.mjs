@@ -232,7 +232,9 @@ test("Boost binds workers in waves, gates dynamic tracks on retest and checks cu
   await receipt(reviewer, taskId, retest, 2);
   state = (await board(lead, taskId, "status")).run;
   const finalVersion = state.steps.find(step => step.stepId === finalStepId).version;
-  await receipt(lead, taskId, finalStepId, finalVersion);
+  const check = { test:"Compare arm budgets", observed:"Both arms are allocated five units",
+    finding:{basis:"design",implication:"Equal planned budgets isolate the method, actual variance remains open."} };
+  await receipt(lead, taskId, finalStepId, finalVersion, {check, evidenceRefs:["artifact:replicate-v2"]});
   const accept = async (eventId, error = false) => {
     const current = (await board(lead, taskId, "status")).run;
     const audit = current.steps.find(step => step.stepId === finalStepId);
@@ -244,7 +246,7 @@ test("Boost binds workers in waves, gates dynamic tracks on retest and checks cu
   await receipt(lead, taskId, finalStepId, finalVersion, { receiptId: "reopen-fair-audit", outcome: "revise",
     summary: "Attach the matched evidence matrix", sourceRefs: ["artifact:reviewed-grid"] });
   const planned = { settings: { budget: 5 }, evidenceRefs: ["artifact:reviewed-grid"] };
-  await receipt(lead, taskId, finalStepId, finalVersion + 1, { evidenceRefs: planned.evidenceRefs,
+  await receipt(lead, taskId, finalStepId, finalVersion + 1, { check, evidenceRefs: ["artifact:replicate-v2", ...planned.evidenceRefs],
     comparisonEvidence: { scope: "listed", cells: [{ at: { dataset: "active" }, status: "planned", candidate: planned, baseline: planned }] } });
   assert.equal((await accept("verified")).result.status, "completed");
   state = (await board(lead, taskId, "status")).run;
@@ -399,7 +401,9 @@ test("Teamwork successor takes the outstanding Lead check, and can reopen an ear
     const started=await lead.call("collaborate",{action:"start",taskId,eventId:"start",bindings});
     const stages=started.run.steps.slice(0,-1);
     for (const step of stages) await receipt(peers.get(step.memberId),taskId,step.stepId);
-    if(afterDelivery) await receipt(lead,taskId,"lead-check");
+    const audit={check:{test:"Match clock definitions",observed:"Both timers begin after loading",
+      finding:{basis:"source",implication:"The result is limited to warm runs."}},evidenceRefs:["artifact:verdict-v1"]};
+    if(afterDelivery) await receipt(lead,taskId,"lead-check",1,audit);
     const before=(await lead.call("collaborate",{action:"resume",taskId})).run;
     const handoff=(memberId,version,error=false)=>board(lead,taskId,"handoff_lead",{
       eventId:"handoff-"+memberId, memberId, conversationId:memberId, runVersion:version,
@@ -426,10 +430,10 @@ test("Teamwork successor takes the outstanding Lead check, and can reopen an ear
     assert.equal(current.nextAction.step.version,2);
     assert.equal(current.run.steps[0].receipt.receiptId,before.steps[0].receipt.receiptId);
     assert.match((await receipt(lead,taskId,"lead-check",2,{},true)).error,/does not own/);
-    const final=await receipt(successor,taskId,"lead-check",2);
+    const final=await receipt(successor,taskId,"lead-check",2,audit);
     const accepted=await successor.call("accept_task_delivery",{...common,eventId:"accept",runVersion:final.result.version,
       requirementEvidence:current.run.requirements.map(r=>({requirementId:r.requirementId,stepId:"lead-check",
-        stepVersion:2,receiptId:"lead-check-v2",evidenceRefs:["artifact:lead-check-v2"]}))});
+        stepVersion:2,receiptId:"lead-check-v2",evidenceRefs:audit.evidenceRefs}))});
     assert.equal(accepted.result.status,"completed");
   }
 });

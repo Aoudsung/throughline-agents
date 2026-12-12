@@ -6,7 +6,7 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readProjectDomain} from '../src/core/project-domain.mjs';
-import {prepareCollaboration} from '../src/domain/collaboration-playbook.mjs';
+import {prepareCollaboration,expandDynamicCollaborationTrack,reviewFinding,verifyFindingCoverage} from '../src/domain/collaboration-playbook.mjs';
 import {BridgeDatabase} from '../src/core/bridge-db.mjs';
 import {registerBridgeTools} from '../src/core/bridge-tools.mjs';
 import {McpStdioServer} from '../src/core/mcp-server.mjs';
@@ -118,4 +118,40 @@ test('clients sharing a Bridge use research defaults and resume recorded work af
   const resumed=await first({action:'resume',taskId:opened.taskId});
   assert.equal(db.getTaskById(opened.taskId).metadata.domain,'research');
   assert.equal(resumed.route,'research');
+});
+
+test('research modes preserve original intent and bind only the applicable finding to current evidence',()=>{
+  const source = {stepId:'proof',kind:'work',version:3,dependsOn:[],receipt:{evidenceRefs:['paper.pdf#eq-4']}};
+  const unrelated = {stepId:'extra',kind:'work',version:1,dependsOn:[],receipt:{evidenceRefs:['page:layout']}};
+  const review = {stepId:'review',kind:'review',version:2,dependsOn:['proof'],receipt:{evidenceRefs:['review:2']}};
+  const lead = {stepId:'lead-check',dependsOn:['review']};
+  const steps=[source,unrelated,review,lead];
+  for (const [mode,specification,basis] of [
+    ['boost',{},'derivation'],
+    ['swarm',{tracks:[entry,{...entry,id:'second',deliverable:'Separate result'}]},'observation'],
+    ['teamwork',{milestones:[entry]},'design'],
+    ['teamwork',{route:'discovery'},'source'],
+  ]) {
+    const prompt='$codex_'+mode+' 阅读原始 paper.pdf 和结果页 results.html，检验这个机制。';
+    const {plan,roleBriefs}=prepareCollaboration({objective:prompt,domain:'research',specification});
+    const c=plan.collaboration;
+    assert.equal(c.originalPrompt,prompt);
+    assert.equal(c.brief.delivery,'inline-unless-requested');
+    assert.equal(c.brief.requireFinding,true);
+    assert.ok(roleBriefs.every(role=>role.brief.includes(prompt)&&role.brief.includes('explicit request')));
+    assert.ok(plan.steps.every(step=>step.writeRoots.length===0));
+    assert.throws(()=>reviewFinding(c,steps,lead,{test:'render',observed:'done'},['review:2']),/check.finding/);
+    const check={test:'Compare under matched exposure',observed:'Equal rates',
+      finding:{basis,implication:'A larger model alone cannot explain the difference.'}};
+    assert.throws(()=>reviewFinding(c,steps,lead,check,['page:layout']),/upstream/);
+    const result=reviewFinding(c,steps,lead,check,['paper.pdf#eq-4']);
+    assert.deepEqual(result,{...check.finding,evidenceRef:'paper.pdf#eq-4',stepId:'proof',stepVersion:3});
+    const legacy={...c,brief:{objective:prompt}};
+    assert.equal(reviewFinding(legacy,steps,lead,null,[]),null);
+    verifyFindingCoverage(legacy,{},[]);
+    if(mode==='swarm'){
+      const added=expandDynamicCollaborationTrack(c,{stepId:'new-check',description:'Audit confounds'});
+      assert.ok(added.steps.every(step=>step.brief.includes('explicit request')));
+    }
+  }
 });

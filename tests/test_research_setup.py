@@ -834,12 +834,20 @@ PYTHON
                 call("collaborate", "bind", taskId=root, eventId="bind-" + step,
                      runVersion=current["runVersion"], memberId=step, memberTaskId=child)
             brief = call("collaborate", "brief", taskId=root, stepId=step, session=session)
+            details = {}
+            refs = ["fixture:" + step]
+            if step == "lead-check":
+                refs = brief["step"]["inputs"][0]["receipt"]["evidenceRefs"]
+                details["check"] = {"test": "Check IDs against the unfiltered sample",
+                                    "observed": "The source contains both IDs.",
+                                    "finding": {"basis": "source", "implication": "The omission occurred after collection."}}
             call("deliver", "receipt", taskId=root, runId=root, stepId=step, stepVersion=brief["step"]["version"],
-                 session=session, receiptId="receipt-" + step, evidence=["fixture:" + step], summary="Verified sample",
-                 outcome="delivered")
+                 session=session, receiptId="receipt-" + step, evidence=refs, summary="Verified sample",
+                 outcome="delivered", **details)
         final = call("collaborate", "status", taskId=root)
+        self.assertEqual(final["run"]["steps"][-1]["receipt"]["check"]["finding"]["stepId"], "candidate-challenge")
         evidence = [dict(requirementId=r["requirementId"], stepId=step, stepVersion=1, receiptId="receipt-" + step,
-                         evidenceRefs=["fixture:" + step]) for r in final["run"]["requirements"]]
+                         evidenceRefs=refs) for r in final["run"]["requirements"]]
         acceptance = dict(taskId=root, runId=root, eventId="accept", runVersion=final["run"]["version"], requirementEvidence=evidence)
         self.assertEqual(call("deliver", "accept", **acceptance)["result"]["status"], "completed")
         self.assertTrue(call("deliver", "accept", **acceptance)["result"]["duplicate"])

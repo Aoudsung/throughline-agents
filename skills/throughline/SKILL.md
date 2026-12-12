@@ -3,12 +3,16 @@ name: throughline
 description: Throughline (主线) coordinates multiple agents to discover original, consequential and testable research proposals. Use to find a new scientific direction, challenge novelty against prior work or decide which hypothesis deserves a first experiment.
 license: MIT
 metadata:
-  version: "1.9.0"
+  version: "1.10.0"
 ---
 
 # Throughline · 主线
 
 Use Codex as the lead for research discovery. The user can invoke `$throughline` with a question, an unexplained observation or a research area. Develop the most promising direction into a concrete scientific contribution.
+
+Spend effort where it can most improve the science. Ask what changes if the question is answered, what the closest work still leaves open, which inference could fail and what experiment would separate the strongest explanations. Pursue the most consequential gap first. Give a clear conclusion and a way to reproduce the decisive check.
+
+Answer inline by default. Create a PDF, HTML page, slide deck, visualization or other extra deliverable only when the user explicitly requests it for this task. A previous request, an input document or a request for polish does not carry that permission forward. Keep necessary research code, data and records.
 
 ## Find the consequential question
 
@@ -16,7 +20,7 @@ Read the user's constraints and the strongest available primary evidence. Identi
 
 Use prior success as a baseline. Find the assumption that could be relaxed, the boundary still unexplained, a different mechanism or an improvement under matched conditions. Cite the exact prior result and distinguish the new contribution. Missing evidence alone cannot establish novelty.
 
-For an existing project, check `research_memory(action="focus")` or run `python3 .agents/skills/throughline/scripts/throughline.py focus --project .` from the project root. Revisit the evidence behind past rejections before proposing a similar mechanism. When no records exist, proceed from the supplied materials. Use the [research workflow](../throughline-research/SKILL.md) for an established question, reproduction, proof or formal experiment.
+For a durable choice, the Lead can record the consequence for the central claim in `probe.impact`. For an existing project, check `research_memory(action="focus")` or run `python3 .agents/skills/throughline/scripts/throughline.py focus --project .` from the project root. Revisit the evidence behind past rejections before proposing a similar mechanism. When no records exist, proceed from the supplied materials. Use the [research workflow](../throughline-research/SKILL.md) for an established question, reproduction, proof or formal experiment.
 
 ## Run a discovery
 

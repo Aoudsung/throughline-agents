@@ -1969,6 +1969,8 @@ def show_focus(args, project, structured):
     current = view["current"]
     if current:
         print(f"Q#{current['id']} [{current['state']}] {current['question']}")
+        if current.get("impact"):
+            print("  Scientific consequence  " + current["impact"])
         print(f"  {current['decision']}  ·  {current['scope']}")
         print(f"  {current['owner']} → {current['next']}")
         if current["unassessed"]:

@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "throughline-agents",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Throughline helps research teams use multiple agents to find open questions, challenge prior results and design experiments that distinguish competing explanations.",
   "author": {
     "name": "Aoudsung"

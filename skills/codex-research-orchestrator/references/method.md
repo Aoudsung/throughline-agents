@@ -1,6 +1,8 @@
 # Research methods and verification
 
-Select the validation strategy matched to the study (theoretical proof, computational derivation, empirical/causal design, reproduction, or primary-source critique).
+Choose the next action by the scientific uncertainty it can resolve. An excellent reproduction may settle a disputed observation without proposing a new method. An early theoretical result may justify a new experiment without any measured gain. Check the part that could change the conclusion.
+
+For a proposed contribution, ask in order what important question it settles, what is gained over the nearest known result, whether the critical inference follows under its assumptions and which observation could separate it from a simpler explanation. Return the strongest supported conclusion with its limits, source locations and a reproducible check. An attractive presentation adds no evidence.
 
 ## 1. Object Fidelity & Claim Structure
 

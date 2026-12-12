@@ -17,7 +17,7 @@ class ResearchFocusTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.project = Path(tmp.name)
+        self.project = Path(tmp.name).resolve()
         (self.project / 'controls.md').write_text('Hold the protocol fixed.')
         self.mem = memory.Memory(self.project, ['controls.md'])
         self.addCleanup(self.mem.close)
@@ -27,12 +27,41 @@ class ResearchFocusTests(unittest.TestCase):
                     body='Join requests against the availability log, count missing and future rows.', kind=kind)
         return self.mem.save({**data, **fields})['id']
 
-    def question(self, blocks=None, cost='small', **fields):
+    def question(self, blocks=None, cost='small', impact=None, **fields):
         steps = ['pilot'] if blocks is None else blocks
         return self.save('question', probe={
             'a': {'prediction': 'Future rows', 'action': 'Rebuild features', 'stop': steps},
             'b': {'prediction': 'No future or missing rows', 'action': 'Check gain'},
-            'blocks': steps, 'cost': cost, 'owner': 'data'}, **fields)
+            'blocks': steps, 'cost': cost, 'owner': 'data',
+            **({'impact': impact} if impact is not None else {})}, **fields)
+
+    def test_scientific_consequence_outweighs_job_count_and_survives_handoff(self):
+        routine = self.question(['report', 'index', 'labels'], scope='appendix')
+        impact = 'A matched null result would contradict the memory mechanism.'
+        main = self.question(['retrain'], cost='large', impact=impact)
+        view = self.mem.focus()
+        self.assertEqual(view['current']['id'], main)
+        self.assertEqual(view['current']['impact'], impact)
+        self.assertEqual(view['other_pending'], [routine])
+        self.assertEqual({row['id'] for row in view['hold']}, {routine, main})
+        self.assertIn(impact, self.mem.database_context()['text'])
+        self.assertNotIn(impact, self.mem.database_context(profile='analysis', allow=[self.evidence()])['text'])
+        cli = SCRIPT.with_name('research_setup.py')
+        out = subprocess.check_output([sys.executable, '-B', str(cli), 'focus', '--project', str(self.project)], text=True)
+        self.assertIn(impact, out)
+        self.decide(main, self.evidence(), outcome='a')
+        self.assertEqual(self.mem.focus()['current']['id'], routine)
+        with self.assertRaisesRegex(memory.MemoryError, 'impact'):
+            self.question(impact='  ')
+
+    def test_historical_delivery_request_is_preserved_with_its_scope(self):
+        text = 'Active constraint: fixed split.\nPrevious handoff: PDF only.'
+        (self.project / 'controls.md').write_text(text)
+        for packet in (self.mem.database_context(), self.mem.database_context(profile='analysis', allow=[self.evidence()])):
+            self.assertIn(text, packet['text'])
+            self.assertIn(memory.CONTEXT_SCOPE, packet['text'])
+        self.assertEqual((self.project / 'controls.md').read_text(), text)
+        self.assertFalse(list(self.project.rglob('*.pdf')))
 
     def evidence(self, **fields):
         return self.save('evidence', **{'origin': 'logs/counts.csv#v1', **fields})

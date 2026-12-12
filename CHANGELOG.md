@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.10.0 — Scientific priorities and inline delivery
+
+- Discovery, Boost, Swarm and Teamwork put the scientific question, actual contribution, critical inference and discriminating experiment first. The default response includes reproducible evidence in the conversation. Creating supplementary files requires a specific user request for this task.
+- A research Lead links the existing final check to the implication of current upstream evidence. The workbench shows what changed. Existing runs retain their receipt contract.
+- In research memory, optional `probe.impact` lets a question central to the scientific claim take priority over routine dependencies. Earlier one-off output preferences remain in their original context.
+
 ## v1.9.0 — Multi-agent research discovery
 
 - Give `$throughline` a research area, an unexplained observation or a paper. A discovery run compares prior work, anomalies and rival mechanisms, challenges the strongest proposals and uses counterexamples to improve them.

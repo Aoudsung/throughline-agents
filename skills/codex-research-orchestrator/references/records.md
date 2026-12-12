@@ -6,7 +6,7 @@ Keep project state lean and non-duplicative.
 
 | Artifact | Authority & Write Cadence |
 |---|---|
-| `controls.md` / `charter.md` | Verbatim user constraints, question, and deliverable boundaries. Update **only** on explicit user instruction. |
+| `controls.md` / `charter.md` | Preserve verbatim constraints and their scope. A one-time request for a formatted file stays with the original assignment. Update **only** on explicit user instruction. |
 | `project.md` | Participants, tool bindings, authorizations, and resource caps. Update **only** when configuration or permissions change. |
 | `.research-memory/memory.sqlite3` | **Primary runtime ledger (`research_record`).** Record substantive results, claims, decisions, tombstones (`<=40` words), controlled forks, evaluations, and checkpoints **once** per milestone—not after every tool call. |
 | `state.md` / exported Markdown | **On-demand human checkpoint view.** Update or generate via `research_export(format="markdown", ...)` **only** at user-facing briefings, session pause/compaction, or final delivery—**not** on every routine round. |

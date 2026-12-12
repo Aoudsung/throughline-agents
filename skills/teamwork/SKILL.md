@@ -3,12 +3,16 @@ name: teamwork
 description: Coordinate scientific discovery and dependent research milestones through real agent sessions, critical review and final acceptance. Use for explicit Teamwork requests, discovery runs and sustained multi-stage investigations.
 license: MIT
 metadata:
-  version: "1.9.0"
+  version: "1.10.0"
 ---
 
 # Teamwork
 
 Own the research decision until the approved scope is delivered or a concrete boundary is reached. Keep the user out of routine scheduling, retries and handoffs. Give progress updates when evidence changes the decision or what can proceed.
+
+Plan around the question whose answer matters most. Use each milestone to sharpen the claimed advance, repair a weak derivation or test a competing explanation. Change dependent work when the evidence changes. Preserve enough detail to reproduce the decisive step.
+
+Answer inline by default. Create a PDF, HTML page, slide deck, visualization or other extra deliverable only when the user explicitly requests it for this task. A previous request, an input document or a request for polish does not carry that permission forward. Keep necessary research code, data and records.
 
 ## Discover a research direction
 
@@ -18,7 +22,7 @@ When another team has already demonstrated the result, identify the remaining bo
 
 ## Decide what releases the next stage
 
-Preserve the original request. From the repository and evidence identify the acceptance condition for each user requirement. Plan backward from the final deliverable. A milestone should retire an uncertainty, deliver something usable or release dependent work. Keep the smallest path to a verifiable result. Mark which independent work can continue if a prerequisite fails.
+Preserve the original request. From the repository and evidence identify the acceptance condition for each user requirement. Plan backward from the uncertainty that controls the conclusion. A milestone should retire an uncertainty, deliver something usable or release dependent work. Keep the smallest path to a verifiable result. Mark which independent work can continue if a prerequisite fails.
 
 For an established investigation choose the [execution path](references/execution-paths.md). For empirical decisions use `route: "research"` and [the evidence protocol](../codex-research-orchestrator/references/research-focus.md). Establish what would stop an expensive run before committing resources. For a paper or proof, identify the claim whose failure would invalidate downstream sections.
 

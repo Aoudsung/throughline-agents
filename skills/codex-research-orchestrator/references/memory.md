@@ -1,10 +1,10 @@
 # Research Memory & Deterministic Context Assembly
 
-`.research-memory/memory.sqlite3` (managed via `research_*` MCP tools or `scripts/research_memory.py`, Python 3.10+ SQLite FTS5) is the **single runtime source of truth** for sustained research records. Do **not** mirror every SQLite write into Markdown (`state.md` / `rounds/RNN/record.md`); generate Markdown snapshots via `research_export` only at checkpoints or delivery.
+`.research-memory/memory.sqlite3` (managed via `research_*` MCP tools or `scripts/research_memory.py`, Python 3.10+ SQLite FTS5) is the **single runtime source of truth** for sustained research records. Do **not** mirror every SQLite write into Markdown (`state.md` / `rounds/RNN/record.md`); generate a Markdown snapshot via `research_export` when requested or necessary for handoff.
 
 ## Three Authority Layers
 
-1. **Authoritative controls (`controls.md`):** Small verbatim project file holding user questions, constraints, permissions, and pause boundaries. Always read live at the start of assembled packets.
+1. **Authoritative controls (`controls.md`):** Small verbatim project file holding user questions, constraints, permissions, and pause boundaries. Read live at the start of assembled packets. Preserve historical requests verbatim. A past one-off request for a document or visualization ends with that assignment.
 2. **Working context (`research_context`):** Bounded, KV-cache-friendly packet assembled fresh per turn or handoff. Never replay raw chat logs as memory.
 3. **Typed SQLite records (`research_record`):** Versioned, source-backed entries:
    - `source` / `evidence`: primary texts or direct measurements (no inherited judgments);

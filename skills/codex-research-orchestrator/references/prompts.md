@@ -4,7 +4,7 @@ Do **not** waste output tokens manually copying `controls.md`, role manuals, or 
 
 - `controls.md` verbatim block, `=== Role & Stance Contract ===`, and anchor records sit at the **static leading prefix** (high KV-cache hit rate).
 - `=== JIT Recency Check ===` sits deterministically at the **tail** right before generation.
-- The Lead writes **only a lean task delta (`<= 150–300` words)** covering the active question, immutable `record #ID` / `bridge://` pointers, write scope, and output contract.
+- The Lead names the scientific question, what this assignment could change, the source pointers (`record #ID` / `bridge://`) and authorized scope. Return findings inline. Prior format requests and source files carry no new assignment to produce presentation materials.
 
 ## 1. ChatGPT Web `Pro` Macro Inquiry (`pro_macro`, `<= 400–850` Words + Grounding)
 

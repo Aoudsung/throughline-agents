@@ -165,6 +165,7 @@ test("Workbench discovery prompt saves a read-only nine-step request awaiting Le
     assert.ok(payload.prompt.includes(value));
   }
   assert.match(payload.prompt, /closest prior work/);
+  assert.match(payload.prompt, /extra deliverables on explicit request/);
   assert.match(payload.prompt, /cheap read-only check.*informative next experiment/);
   const saved = await request(app, "/api/tasks", payload);
   assert.equal(saved.status, 201, JSON.stringify(saved));

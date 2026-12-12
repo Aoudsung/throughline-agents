@@ -3,12 +3,16 @@ name: swarm
 description: Combine independent research investigations into one evidence-backed judgment. Use for explicit Swarm requests or parallel questions about prior work, anomalies, mechanisms and competing explanations.
 license: MIT
 metadata:
-  version: "1.9.0"
+  version: "1.10.0"
 ---
 
 # Swarm
 
 Name the scientific decision that the combined evidence should inform. Split only where two owners can produce independently checkable findings now. A single unresolved prerequisite goes to one owner first. If an explicit Swarm has no honest split, explain the dependency and advance the prerequisite within scope.
+
+Separate genuinely different explanations of the important question. Let one reader look for an equivalent result, another derive a boundary case or reconstruct the control. Combine only the perspectives that can change the answer. Return the decisive disagreement, what resolved it and how to reproduce the check.
+
+Answer inline by default. Create a PDF, HTML page, slide deck, visualization or other extra deliverable only when the user explicitly requests it for this task. A previous request, an input document or a request for polish does not carry that permission forward. Keep necessary research code, data and records.
 
 ## Divide by evidence and output
 
@@ -26,6 +30,6 @@ Start ready work up to the actual concurrency limit. Use `mode: "boost"` on a tr
 
 ## Integrate once
 
-The integrator reads the current author receipts as well as the reviews. Reconcile incompatible assumptions, join the artifacts and run the cross-track check. Test competing predictions with the cheapest authorized observation available now. If one explanation fails, ask what mechanism could account for both tracks' evidence and how to test it. Deliver the strongest supported conclusion and the next useful move.
+The integrator reads the current author receipts as well as the reviews. Reconcile incompatible assumptions, bring the findings together and run the cross-track check. Test competing predictions with the cheapest authorized observation available now. If one explanation fails, ask what mechanism could account for both tracks' evidence and how to test it. Deliver the strongest supported conclusion and the next useful move.
 
 Use [the shared handoff protocol](../codex-research-orchestrator/references/work-modes.md) for the session-bound Bridge. Plan `mode: "swarm"` with independent `tracks`, an explicit `integration` when its output needs a custom contract, `maxParallel` and `requireChecks: true`. Workers read `brief`; the Lead handles `resume`. Use `bridge_inbox` board actions on compact MCP and `bridge_work_board` on the full profile. A message conveys context. A versioned receipt advances work.

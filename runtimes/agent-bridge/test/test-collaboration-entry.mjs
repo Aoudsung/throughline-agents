@@ -129,14 +129,19 @@ test("ordinary Boost intake, observed member identities, counterexample, version
   const resumed = await f.connect("lead")("collaborate", { action: "resume", taskId });
   assert.equal(resumed.nextAction.action, "lead_check");
   assert.equal(resumed.nextAction.step.inputs[0].receipt.receiptId, "verified");
-  await deliver(f.lead, taskId, "lead-check", 2, "lead-checked");
+  const check = { test:"Replay refresh during a write", observed:"The repaired snapshot retained every row",
+    finding:{basis:"observation",implication:"A mixed snapshot explains the missing rows in this case."} };
+  await deliver(f.lead, taskId, "lead-check", 2, "old-evidence",
+    {check, evidenceRefs:["artifact:hypothesis"]}, /current upstream/);
+  await deliver(f.lead, taskId, "lead-check", 2, "lead-checked",
+    {check, evidenceRefs:["artifact:repaired","artifact:lead-checked"]});
   const awaiting = await f.lead("collaborate", { action: "status", taskId });
   assert.equal(awaiting.state, "awaiting_acceptance");
   const result = await f.lead("accept_task_delivery", {
     taskId, runId: taskId, runVersion: awaiting.run.version, eventId: "accept",
     requirementEvidence: awaiting.run.requirements.map(requirement => ({
       requirementId: requirement.requirementId, stepId: "lead-check", stepVersion: 2, receiptId: "lead-checked",
-      evidenceRefs: ["artifact:lead-checked"],
+      evidenceRefs: ["artifact:repaired"],
     })),
   });
   assert.equal(result.result.status, "completed");
@@ -438,6 +443,43 @@ test("research route checks the decisive observation once and reopens only its d
   assert.deepEqual(verified.result.readySteps,[downstream.stepId]);
 });
 
+test("a presentation-only review cannot close a research question, even after an explicit PDF request", async t => {
+  const f = setup(t);
+  const objective = "/discover Does extra training explain the gain? Also send the requested PDF.";
+  const opened = await f.lead("collaborate", {action:"open",objective,eventId:"open",cwd:f.project});
+  const {taskId} = opened;
+  const plan = await f.lead("collaborate", {action:"approve",taskId,eventId:"approve",approval:{
+    type:"existing_authorization",sourceRefs:[opened.intake.sourceRef],
+    successCriteria:["Distinguish an exposure effect from a change in the algorithm."],
+  }});
+  const peers = new Map();
+  for (const role of plan.roleBriefs.filter(row => row.memberId !== "lead")) {
+    peers.set(role.stepId, await f.provision(taskId,role));
+  }
+  const {run} = await f.lead("collaborate", {action:"start",taskId,eventId:"start",
+    bindings:Object.fromEntries([...peers].map(([id,p])=>[id,{taskId:p.memberTaskId}]))});
+  assert.equal(run.collaboration.originalPrompt, objective);
+  assert.equal(run.collaboration.brief.requireFinding, true);
+  assert.equal(run.steps.length, 9);
+  const layout = {summary:"All pages render.", evidenceRefs:["document:state.md"],
+    check:{test:"Open the PDF", observed:"The table of contents renders."}};
+  for (const step of run.steps.slice(0,-1)) {
+    await deliver(peers.get(step.stepId).worker,taskId,step.stepId,1,step.stepId,layout);
+  }
+  await deliver(f.lead,taskId,"lead-check",1,"layout",layout,/check.finding/);
+  await deliver(f.lead,taskId,"lead-check",1,"format",
+    {...layout,check:{...layout.check,finding:{basis:"presentation",implication:"It opens."}}},/check.finding/);
+  const resumed = await f.lead("collaborate",{action:"resume",taskId});
+  assert.equal(resumed.nextAction.action,"lead_check");
+  assert.equal(resumed.nextAction.step.receipt,null);
+  await f.lead("accept_task_delivery",{taskId,runId:taskId,runVersion:resumed.run.version,
+    eventId:"premature",requirementEvidence:[]},/must deliver/);
+  const repair = await deliver(f.lead,taskId,"lead-check",1,"return-to-source",{
+    outcome:"counterexample",counterexample:{stepId:"matched-alternatives",
+      description:"Training exposures were never compared.",evidenceRefs:["table:budget"]}});
+  assert.deepEqual(repair.result.readySteps,["matched-alternatives"]);
+});
+
 test("discovery releases two waves, revises challenged evidence and accepts the current proposal", async t => {
   const f = setup(t);
   const recordedObservation = "Only the first sampling window contains a complete sequence of readings.";
@@ -543,14 +585,25 @@ test("discovery releases two waves, revises challenged evidence and accepts the 
   assert.deepEqual(recommendation.check.proposal, proposal);
   assert.ok(recommendation.check.inputs.some(input =>
     input.stepId === "matched-alternatives" && input.stepVersion === 2 && input.receiptId === "matched-alternatives-2"));
-  await submit("lead-check", 2, { check });
+  const finding = {basis:"design",implication:"Masking the same window can isolate sampling bias. Drift remains unmeasured."};
+  await submit("lead-check", 2, {check:{...check,finding},evidenceRefs:["document:state.md","layout:page-1"]});
   const awaiting = await f.lead("collaborate", { action: "status", taskId });
   assert.equal(awaiting.state, "awaiting_acceptance");
+  assert.deepEqual(awaiting.run.steps.at(-1).receipt.check.finding, {
+    ...finding, evidenceRef:"document:state.md", stepId:"recommendation", stepVersion:2,
+  });
+  await f.lead("accept_task_delivery", {
+    taskId, runId: taskId, runVersion: awaiting.run.version, eventId: "layout-alone",
+    requirementEvidence: awaiting.run.requirements.map(requirement => ({
+      requirementId: requirement.requirementId, stepId: "lead-check", stepVersion: 2, receiptId: "lead-check-2",
+      evidenceRefs: ["layout:page-1"],
+    })),
+  }, /finding's evidence/);
   const accepted = await f.lead("accept_task_delivery", {
     taskId, runId: taskId, runVersion: awaiting.run.version, eventId: "accept",
     requirementEvidence: awaiting.run.requirements.map(requirement => ({
       requirementId: requirement.requirementId, stepId: "lead-check", stepVersion: 2, receiptId: "lead-check-2",
-      evidenceRefs: ["artifact:lead-check-2"],
+      evidenceRefs: ["document:state.md"],
     })),
   });
   assert.equal(accepted.result.status, "completed");
@@ -566,6 +619,7 @@ test("discovery releases two waves, revises challenged evidence and accepts the 
   const rendered = vm.runInContext("state.snapshot = snapshot; proposalMarkup(storedRun)", browser);
   assert.match(rendered, /Run a small test/);
   assert.ok(rendered.includes(proposal.nextStep));
+  assert.ok(rendered.includes(finding.implication));
   assert.match(rendered, /data-kind="document" data-id="state\.md"/);
   assert.equal(bench.source(new URLSearchParams({ kind: "document", id: "state.md" })).text, recordedObservation);
   assert.match(rendered, /Lead review recorded/);
@@ -660,6 +714,24 @@ test("Swarm can challenge a fast track during slow work and integrate both sourc
   assert.deepEqual(reopened.run.readySteps,["track-metric"]);
   assert.equal(reopened.run.steps.find(s=>s.stepId==="track-input").version,1);
   assert.equal(reopened.run.steps.find(s=>s.stepId==="swarm-integrate").version,2);
+  const source = "results:paired-v2";
+  await deliver(peers.get("track-metric").worker,taskId,"track-metric",2,"metric-fix",{evidenceRefs:[source]});
+  await deliver(peers.get("swarm-verify:1").worker,taskId,"swarm-verify:1",2,"metric-retest",review);
+  await deliver(integration,taskId,"swarm-integrate",2,"reconciled",review);
+  const lead = f.connect("lead","compact");
+  const current = (await lead("collaborate",{action:"resume",taskId})).nextAction.step;
+  const receipt = {action:"receipt",...current.receiptTarget,receiptId:"matched-null",evidence:[source],
+    outcome:"delivered",summary:"No observed difference",check:{
+      test:"Recompute both rates with the corrected denominator",observed:"Both arms scored 2/3",
+      finding:{basis:"observation",implication:"These three pairs do not establish a gain. Check the uncertainty on a larger set."},
+    }};
+  const checked = await lead("deliver",receipt);
+  const accepted = await lead("deliver",{action:"accept",taskId,runId:taskId,eventId:"accept-null",
+    runVersion:checked.result.version,requirementEvidence:reopened.run.requirements.map(r=>({
+      requirementId:r.requirementId,stepId:current.stepId,stepVersion:current.version,
+      receiptId:receipt.receiptId,evidenceRefs:[source],
+    }))});
+  assert.equal(accepted.result.status,"completed");
 });
 
 test("A blocked Swarm worker releases capacity, keeps its work, and can request resumption", async t=>{
