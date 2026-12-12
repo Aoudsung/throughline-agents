@@ -47,6 +47,7 @@ BLOCKED_DIRS = {
     ".agent-bridge",
     ".research-memory",
     ".research-orchestrator",
+    ".throughline",
     "node_modules",
     "__pycache__",
     ".venv",

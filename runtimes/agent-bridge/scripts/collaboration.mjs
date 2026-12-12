@@ -6,6 +6,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { readProjectDomain } from "../src/core/project-domain.mjs";
 import { isCollaborationCommand, prepareCollaboration } from "../src/domain/collaboration-playbook.mjs";
 
 const clients = ["codex", "claude-code", "antigravity"];
@@ -208,7 +209,7 @@ async function main() {
   const args = commandArgs(command, values, positional, project);
   if (command === "plan" && args.taskId === undefined && !values["bridge-db"]) {
     const { objective, mode, specification } = args;
-    const preview = prepareCollaboration({ objective, mode, specification });
+    const preview = prepareCollaboration({ objective, mode, specification, domain: readProjectDomain(project) });
     process.stdout.write(JSON.stringify({ ok: true, ...preview }, null, 2) + "\n");
     return;
   }
@@ -218,7 +219,7 @@ async function main() {
   const database = bridgeFile(project, peers, values["bridge-db"], command === "open");
   const server = fileURLToPath(new URL(`../src/servers/${caller}-mcp.mjs`, import.meta.url));
   const env = {
-    ...process.env, AGENT_BRIDGE_DB: database, RESEARCH_MEMORY_PROJECT: project,
+    ...process.env, AGENT_BRIDGE_DB: database, AGENT_BRIDGE_PROJECT: project, RESEARCH_MEMORY_PROJECT: project,
     MCP_CALLER_AGENT: caller, MCP_TARGET_AGENT: caller, BRIDGE_CALLER_SESSION_ID: session,
     BRIDGE_TOOL_PROFILE: profile, MCP_ONE_SHOT_WORKER: "1",
   };

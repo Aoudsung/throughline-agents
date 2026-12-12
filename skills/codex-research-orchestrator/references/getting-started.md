@@ -5,9 +5,9 @@ Requires Python 3.11+ (stdlib only) for skill/memory setup, and Node.js 24+ only
 ## 1. Install or Upgrade
 From the release checkout:
 ```sh
-python3 /path/to/codex-research-orchestrator/setup.py install --project /path/to/project
+python3 /path/to/throughline-agents/setup.py install --project /path/to/project
 ```
-- Installs skill into `.agents/skills/codex-research-orchestrator` and optional bridge runtime into `.research-orchestrator/runtime/agent-bridge` (use `--skill-only` for native research without bridge; `--upgrade` backs up and replaces managed files while preserving project records and DBs).
+- Installs the Throughline suite, including the compatible research entry in `.agents/skills/codex-research-orchestrator` and optional bridge runtime into `.research-orchestrator/runtime/agent-bridge` (use `--skill-only` for native research without bridge; `--upgrade` backs up and replaces managed files while preserving project records and DBs).
 
 From a managed research workspace, run `python3 .research-orchestrator/update.py --check` to preview a GitHub update. Apply the printed pinned command when the user requests an upgrade. For offline updates pass `--source /path/to/extracted-framework`. Older projects can acquire the updater by running `python3 setup.py update --source . --project /path/to/project` from the current framework checkout.
 

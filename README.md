@@ -1,28 +1,30 @@
-# Codex Research Orchestrator
+# Throughline
 
 **English** · [简体中文](README.zh-CN.md)　|　[Try the demo](#try-the-demo) · [Install](#start-a-project) · [Update](#update-an-existing-project) · [Changelog](CHANGELOG.md)
 
-Keep a research project going across Codex conversations. Save the question, the evidence behind a decision, and what would change your mind. When you return, pick up the investigation from those records.
+**Many agents. One shared purpose.**
 
-> **“Our model scored three points higher. Should we spend another week training it?”**
->
-> A useful first check is whether both models trained on the same amount of data. If the new model saw twice as many examples, compare earlier checkpoints before committing more compute.
+Throughline is an open-source framework for coordinating AI agents across sessions. Keep the goal, the latest work and the reasons behind each decision together, so a new contributor can pick up where the last one stopped.
 
-The local workbench shows what the team is investigating, which decisions need you, and where to find the original evidence. The example below uses fictional sensor readings.
+Use it to ship a fix, edit a draft, investigate a result or compare options. Codex is the primary host. You can connect Claude Code and Antigravity through the optional Bridge.
 
-[![Research desk with a research question, three decisions to review, task progress, updates and findings](docs/images/workbench-overview.png)](docs/workbench.md)
+[![Throughline Workspace showing three suggested first steps for a software project](docs/images/workbench-engineering.png)](docs/workbench.md)
+
+**Already using Codex Research Orchestrator?** [Upgrade in place](docs/throughline.md#upgrading-from-codex-research-orchestrator). Your existing research records, skill commands and project updater still work.
 
 ## Try the demo
 
 You need **Python 3.11+** and **Node.js 24+**. The demo runs locally with sample data. It needs no provider account and makes no model calls.
 
 ```sh
-git clone --depth 1 https://github.com/Aoudsung/codex-research-orchestrator.git
-cd codex-research-orchestrator
+git clone --depth 1 https://github.com/Aoudsung/throughline-agents.git
+cd throughline-agents
 python3 setup.py workbench --demo --open
 ```
 
-Prefer a [ZIP download](https://github.com/Aoudsung/codex-research-orchestrator/archive/refs/heads/main.zip)? Extract it and run the last command from the folder containing `setup.py`.
+Prefer a [ZIP download](https://github.com/Aoudsung/throughline-agents/archive/refs/heads/main.zip)? Extract it and run the last command from the folder containing `setup.py`.
+
+The demo is a fictional research team investigating a change in water quality. [Preview its workspace](docs/images/workbench-overview.png).
 
 1. Open **Needs your input** to see why the team is asking for access to a calibration log. Reviewing the question makes no changes.
 2. Select a status under **Task progress** to see those tasks. Open one to read the original brief and replies.
@@ -32,33 +34,44 @@ Use **中 / EN** in the top bar to change language. Stop the demo with `Ctrl+C` 
 
 ## Start a project
 
-For research in Codex, you need Codex and Python 3.11+. Node.js is only needed for the workbench and Agent Bridge. You can start with one investigator.
-
-**1. Install into your research folder.** From the framework checkout, run the following command. Replace `../my-research` with an existing project or a new directory.
+**1. Install the skills.** From the checkout, replace `../my-project` with your project folder. The skills need Python 3.11+ and a compatible host. Node.js 24+ is needed for the workspace and Bridge.
 
 ```sh
-python3 setup.py install --project ../my-research
+python3 setup.py install --project ../my-project
 ```
 
-This installs the research skill, three collaboration skills and the local Bridge files. It leaves accounts, host connections and background services alone. Use `--dry-run` to preview the files or `--skill-only` to omit the runtime.
+Use `--dry-run` to preview the installation or `--skill-only` to skip the runtime. Installation creates no research documents, database, provider connections or background jobs.
 
-**2. Open the research folder in Codex.** Try a request like this, adapted to your files.
+**2. Pick the kind of work.** Open the local workspace and choose **Settings → Project type → Save**. The type guides new tasks. Existing assignments keep their original plan.
+
+```sh
+python3 setup.py workbench --project ../my-project --open
+```
+
+Prefer the terminal? Set a type with `python3 setup.py domain --project ../my-project --set engineering`. The [project guide](docs/throughline.md) covers the defaults for older installations.
+
+| Project type | Example request in Codex | What to verify |
+|---|---|---|
+| Engineering | `$throughline-engineering Fix the export that drops the final row.` | Replay the failing export and check existing callers. |
+| [Writing](docs/images/workbench-writing.png) | `$throughline-writing Turn these notes into a guide for a first-time user.` | Check the claims against their sources and walk through the instructions. |
+| Research | `$throughline-research Does the gain hold at the same training budget?` | Compare matched checkpoints and state what changes the decision. |
+| General | `$throughline-general Compare these two proposals and recommend one.` | Apply the same criteria, identify tradeoffs and name the decisive uncertainty. |
+
+**3. Open the project folder in Codex.** You can also start with just `$throughline` and a goal.
 
 ```text
-Use $codex-research-orchestrator to decide whether the new model is worth a larger run.
-Read the training logs and compare the settings first. Do not start training.
-Tell me what the evidence supports, what could change the decision,
-and the smallest check that would settle it. Save the decision and its sources.
+$throughline Find out why export drops the last row. Fix it and repeat
+the failing case. Preserve the current format. Do not publish a release.
 ```
 
-**3. Continue in a new conversation.** Give Codex the new information and the decision you need.
+When the work continues in another session, point it to the saved result.
 
 ```text
-The matched checkpoints are available now. Revisit the decision.
-Which conclusions changed? What can continue, and what should we stop?
+$throughline Continue from the export fix. Check that the old importer
+still reads the new file. Tell me what changed and what remains untested.
 ```
 
-Once you've recorded a decision with competing predictions, run `python3 setup.py focus --project ../my-research` from the framework checkout to see the open question and affected work. This is a read-only view. It cannot infer decisions from an old chat or start an experiment.
+The project can use existing files or [Throughline Memory](docs/throughline.md#use-memory-with-an-existing-brief). The local workspace helps you inspect the work and its sources. Opening it never launches a model.
 
 ## Choose how the work runs
 
@@ -82,6 +95,8 @@ A team agreed to scale up only if the average improvement reached one percentage
 | Twice the baseline | +3.4 | +2.8 | +2.9 | +3.03 |
 | Same as the baseline | +2.4 | −0.2 | +2.3 | +1.50 |
 
+For research projects with recorded predictions, `python3 setup.py focus --project ../my-project` shows the current question and affected work without launching an experiment.
+
 The matched result clears the average threshold. Seed 42 fails the second condition. **Hold the larger run and inspect that seed.** An independent data audit can continue. A later reviewer can see exactly which observation would justify reopening the decision.
 
 [Research example and limits](docs/research-decisions.md) · [Decision record format](skills/codex-research-orchestrator/references/research-focus.md)
@@ -90,7 +105,7 @@ The matched result clears the average threshold. Seed 42 fails the second condit
 
 ## Update an existing project
 
-From the **research folder**, preview the update and then apply it when ready.
+From the **project folder**, preview the update and then apply it when ready.
 
 ```sh
 python3 .research-orchestrator/update.py --check
@@ -101,9 +116,11 @@ The preview reports the candidate commit and changed files. Use the printed `--r
 
 For [older projects or offline updates](docs/getting-started.md#updating-a-workspace), use a local checkout. If you maintain multiple registered projects, [`cro-sync`](docs/local-sync.md) publishes your local source to those projects when you run it.
 
+[Throughline Core, Bridge, Router, Memory and Workspace](docs/throughline.md#how-the-parts-fit)
+
 ## What stays local
 
-Research decisions live in `.research-memory/`. The optional Bridge stores assignments and messages separately in `.agent-bridge/`. The workbench reads these records on your computer. Keep the private workbench URL, account settings, project records and databases out of public commits.
+Throughline Memory uses `.research-memory/`. The project type lives in `.throughline/`. The optional Bridge stores assignments and messages separately in `.agent-bridge/`. The workbench reads these records on your computer. Keep the private workbench URL, account settings, project records and databases out of public commits.
 
 Saving a task does not call a provider. Starting a real assignment can send its brief and permitted material to the selected provider. Check the recipient and file scope first. Open the source behind a finding before relying on it.
 

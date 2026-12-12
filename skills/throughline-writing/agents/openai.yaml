@@ -1,0 +1,4 @@
+interface:
+  display_name: "Throughline Writing"
+  short_description: "Unify drafts and check claims for the intended reader"
+  default_prompt: "Use $throughline-writing to turn these notes into a coherent brief and flag unsupported claims."

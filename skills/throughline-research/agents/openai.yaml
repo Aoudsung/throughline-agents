@@ -1,0 +1,4 @@
+interface:
+  display_name: "Throughline Research"
+  short_description: "Resume a research question and test the decisive claim"
+  default_prompt: "Use $throughline-research to resume this investigation and check which explanation the evidence supports."

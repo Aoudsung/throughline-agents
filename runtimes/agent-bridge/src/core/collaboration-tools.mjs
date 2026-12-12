@@ -483,7 +483,7 @@ function checkMutationPayload(task, action, eventId, args, engine) {
   return { key, kind, previous };
 }
 
-export function createCollaborationHandler(bridgeDb, actor, { worker = false, open = null } = {}) {
+export function createCollaborationHandler(bridgeDb, actor, { worker = false, open = null, clientWorkspace } = {}) {
   const engine = bridgeDb.engine;
   return args => {
     const { action, taskId, eventId, specification, mode, approval, bindings, stepId } = args;
@@ -504,7 +504,8 @@ export function createCollaborationHandler(bridgeDb, actor, { worker = false, op
         ...(result.wakeupRoute && { wakeupRoute: result.wakeupRoute }) }));
     }
     if (action === "plan" && !taskId) {
-      return { ok: true, ...prepareCollaboration({ objective: args.objective, mode, specification }) };
+      const domain = engine.projectDomainProvider(clientWorkspace);
+      return { ok: true, ...prepareCollaboration({ objective: args.objective, mode, specification, domain }) };
     }
     return engine.repos.atomic(() => {
       const task = engine.repos.getTask(required(taskId, "taskId"));

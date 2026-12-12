@@ -151,7 +151,7 @@ export function registerBridgeTools(
     };
   }
   const workerProfile = resolvedProfile === "worker";
-  const collaborate = createCollaborationHandler(bridgeDb, actor, { worker: workerProfile });
+  const collaborate = createCollaborationHandler(bridgeDb, actor, { worker: workerProfile, clientWorkspace });
   if (resolvedProfile === "compact" || resolvedProfile === "patch_worker") {
     return registerCompoundBridgeTools(server, bridgeDb, {
       callerAgent,
@@ -726,7 +726,7 @@ export function registerBridgeTools(
           : {}),
         ...(args.threadId ? { threadId: args.threadId } : {}),
       },
-    });
+    }, clientWorkspace);
 
     let collaborationRoute = null;
     const task = collaborationIntake ? bridgeDb.engine.repos.atomic(() => {
@@ -813,7 +813,7 @@ export function registerBridgeTools(
     };
   }
 
-  registerCollaborationTools(registerBridgeTool, bridgeDb, actor, { worker: workerProfile, open: createBridgeTask });
+  registerCollaborationTools(registerBridgeTool, bridgeDb, actor, { worker: workerProfile, open: createBridgeTask, clientWorkspace });
   const registerBoardTool = workerProfile ? (definition, handler) => {
     const { properties, ...schema } = definition.inputSchema;
     const visible = Object.fromEntries(
@@ -2074,7 +2074,7 @@ export function registerBridgeTools(
             ...(args.denyRoots ? { denyRoots: args.denyRoots } : {}),
             role: planned?.selectedRole || (writeRoots.length > 0 ? "worker" : "explorer"),
           },
-        });
+        }, clientWorkspace);
       }
 
       const testRunnerModule =

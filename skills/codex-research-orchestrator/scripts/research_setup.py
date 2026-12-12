@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install, start, connect and inspect a project without global configuration."""
+"""Install Throughline, select a project domain, and manage local collaboration."""
 from __future__ import annotations
 
 import argparse
@@ -30,7 +30,12 @@ if sys.version_info < (3, 11):
 import tomllib
 
 sys.dont_write_bytecode = True
+# Keep the receipt ID and storage paths stable so older updaters can migrate in place.
 NAME = "codex-research-orchestrator"
+RUNTIME_NAMES = {"@aoudsung/throughline-bridge", "@aoudsung/research-agent-bridge"}
+DOMAINS = ("general", "research", "engineering", "writing")
+DOMAIN_PATH = Path(".throughline/domain.json")
+ENTRY_SKILLS = ("throughline", *(f"throughline-{domain}" for domain in DOMAINS))
 SKILL_PATH = Path(".agents/skills") / NAME
 COLLABORATION_SKILLS = ("boost", "swarm", "teamwork")
 SKILL_SNAPSHOT_PATH = Path("assets/collaboration-skills")
@@ -177,7 +182,7 @@ def validate_component(root, kind):
         version(root)
     else:
         package = read_json(root / "package.json")
-        if package.get("name") != "@aoudsung/research-agent-bridge":
+        if package.get("name") not in RUNTIME_NAMES:
             raise SetupError("Unrecognized runtime package")
 
 
@@ -185,6 +190,7 @@ def validate_workbench(runtime):
     for relative in ("src/workbench/server.mjs", "src/workbench/public/index.html",
                      "src/workbench/public/app.js", "src/workbench/public/styles.css",
                      "src/workbench/public/demo-data.json", "src/workbench/public/language.js",
+                     "src/workbench/public/throughline.svg",
                      "src/workbench/public/estuary.svg"):
         if not (runtime / relative).is_file():
             raise SetupError("Workbench files are missing; install or upgrade the complete bundle: " + relative)
@@ -198,7 +204,7 @@ def collaboration_skill_files(skill):
     if not has_snapshot and not (skill.parent.parent / "setup.py").is_file():
         return {}
     sources = {}
-    for name in COLLABORATION_SKILLS:
+    for name in (*COLLABORATION_SKILLS, *ENTRY_SKILLS):
         if has_snapshot:
             prefix = f"{name}/"
             files = {filename.removeprefix(prefix): path for filename, path in snapshot.items()
@@ -400,7 +406,75 @@ def cli_command(project, command, *args):
     return shlex.join([sys.executable, str(script), command, "--project", str(project), *args])
 
 
+def project_domain(project):
+    """Keep this wire format in sync with Bridge's project-domain.mjs."""
+    path = safe_path(project, DOMAIN_PATH)
+    if path.parent.exists() and not path.parent.is_dir():
+        raise SetupError("Expected a directory at .throughline")
+    if path.exists():
+        if not path.is_file() or path.stat().st_nlink != 1 or path.stat().st_size > 16 * 1024:
+            raise SetupError("Expected a single regular .throughline/domain.json file up to 16 KiB")
+        def unique_keys(pairs):
+            if len(pairs) != len(dict(pairs)):
+                raise SetupError("Duplicate keys in .throughline/domain.json")
+            return dict(pairs)
+        settings = json.loads(read_text(path), object_pairs_hook=unique_keys)
+        if not isinstance(settings, dict) or set(settings) != {"domain"} or settings["domain"] not in DOMAINS:
+            raise SetupError("Invalid .throughline/domain.json. Expected only domain with a supported value.")
+        return settings["domain"], "configured"
+    if any(not path.is_symlink() and (path.is_file() if name == "controls.md" else path.is_dir())
+           for name in ("controls.md", ".research-memory") for path in (project / name,)):
+        return "research", "legacy"
+    return "general", "default"
+
+
+def domain(args, project):
+    if not project.is_dir():
+        raise SetupError("Select an existing project directory")
+    changed, backup = [], None
+    if args.set_domain:
+        path = safe_path(project, DOMAIN_PATH)
+        path.parent.mkdir(exist_ok=True)
+        lock = safe_path(project, DOMAIN_PATH.with_suffix(".lock"))
+        try:
+            handle = lock.open("x")
+        except FileExistsError as error:
+            raise SetupError("Another project type change is in progress") from error
+        try:
+            current, source = project_domain(project)
+            if current != args.set_domain or source != "configured":
+                # The UI also takes domain.lock. Publish with a single rename
+                # so readers never observe a missing profile during a switch.
+                if source == "configured":
+                    base = safe_path(project, ".research-orchestrator/backups")
+                    base.mkdir(parents=True, exist_ok=True)
+                    saved = Path(tempfile.mkdtemp(prefix="domain-", dir=base))
+                    (saved / DOMAIN_PATH).parent.mkdir()
+                    shutil.copy2(path, saved / DOMAIN_PATH)
+                    backup = str(saved.relative_to(project))
+                with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+                    incoming = Path(stream.name)
+                    try:
+                        stream.write(json_text({"domain": args.set_domain}).encode())
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                        if project_domain(project) != (current, source):
+                            raise SetupError("Project type changed during update")
+                        os.replace(incoming, path)
+                    finally:
+                        incoming.unlink(missing_ok=True)
+                changed.append(str(DOMAIN_PATH))
+        finally:
+            handle.close()
+            lock.unlink(missing_ok=True)
+    value, source = project_domain(project)
+    return result("domain", changed, f"Use $throughline-{value} in this workspace.",
+                  domain=value, domain_source=source, backup=backup)
+
+
 def resume_action(project):
+    if project_domain(project)[0] != "research":
+        return f"Open {project} in Codex and describe the outcome you want to $throughline."
     return (f'Open your research client in {project} and send: '
             '"Use $codex-research-orchestrator to resume from controls.md, charter.md, project.md, current memory and pending work."')
 
@@ -441,6 +515,7 @@ def install(args, project):
 
 
 def install_components(args, project):
+    selected_domain, domain_source = project_domain(project)
     skill = source_skill()
     runtime = bundled_runtime(skill)
     mode_skills = collaboration_skill_files(skill)
@@ -486,7 +561,7 @@ def install_components(args, project):
             if owned is None:
                 if kind == "skill":
                     version(dest)
-                elif read_json(dest / "package.json").get("name") != "@aoudsung/research-agent-bridge":
+                elif read_json(dest / "package.json").get("name") not in RUNTIME_NAMES:
                     raise SetupError("Refusing to replace an unrelated runtime directory")
                 owned = list(files)
             unknown = existing - set(owned)
@@ -671,14 +746,20 @@ def install_components(args, project):
                 prepared[RECEIPT_PATH] = incoming
                 changed.append(str(RECEIPT_PATH))
             saved = replace_components(project, prepared, stage, prepared)
-    next_action = resume_action(project) if any((project / name).is_file() for name in RECORDS) else cli_command(
-        project, "init", "--question", "Your research question")
+    next_action = resume_action(project)
+    if not mode_skills or mode_status.get("throughline") != "installed":
+        next_action = "Open the project in Codex. Use $codex-research-orchestrator for research."
+    elif selected_domain == "research" and not any((project / name).is_file() for name in RECORDS):
+        next_action = cli_command(project, "init", "--question", "Your research question")
     return result("install", [] if args.dry_run else changed, next_action, planned_changes=planned,
                   previous_version=(receipt or {}).get("version"), launcher_status="customized" if custom_launcher else "managed",
                   version=skill_ver, mode="full-bundle" if RUNTIME_PATH in components else "skill-only",
                   skill=str(project / SKILL_PATH), runtime=str(project / RUNTIME_PATH) if (project / RUNTIME_PATH).is_dir() else None,
-                  backup=saved, template_updates=sorted(pending_updates.keys()), collaboration_skills=mode_status,
-                  note="Runtime files do not start a service. Basic research needs no Node or providers.")
+                  backup=saved, template_updates=sorted(pending_updates.keys()),
+                  domain=selected_domain, domain_source=domain_source,
+                  collaboration_skills={k: v for k, v in mode_status.items() if k in COLLABORATION_SKILLS},
+                  throughline_skills={k: v for k, v in mode_status.items() if k in ENTRY_SKILLS},
+                  note="Installing Throughline starts no service and creates no project database.")
 
 
 def memory_status(project):
@@ -1078,6 +1159,12 @@ def doctor(args, project):
         for name in COLLABORATION_SKILLS
         for relative in (SKILL_PATH.with_name(name),)
     }
+    selected, source = project_domain(project)
+    checks["domain"] = {"domain": selected, "source": source}
+    checks["throughline_skills"] = {
+        name: collaboration_skill_status(project, relative, components.get(str(relative), {}))
+        for name in ENTRY_SKILLS for relative in (SKILL_PATH.with_name(name),)
+    }
     runtime, location = runtime_at(project) if project.exists() else (bundled_runtime(source_skill()), "bundle" if bundled_runtime(source_skill()) else "missing")
     checks["runtime"] = {"status": location, "path": str(runtime) if runtime else None}
     if runtime:
@@ -1113,9 +1200,9 @@ def doctor(args, project):
              and checks["memory"]["status"] == "ready" and checks["fts5"]["status"] == "ready")
     if checks["skill"]["status"] == "source-only":
         action = cli_command(project, "install")
-    elif not any(value == "present" for value in checks["records"].values()):
+    elif selected == "research" and not any(value == "present" for value in checks["records"].values()):
         action = cli_command(project, "init", "--question", "Your research question")
-    elif not ready:
+    elif selected == "research" and not ready:
         action = f"Inspect the existing research records and memory at {project} before resuming; preserve their contents."
     elif bridge_requested and checks["node"]["status"] != "ready":
         action = "Install Node 24 or newer, then rerun this doctor command with --node pointing to its executable."
@@ -1145,6 +1232,7 @@ def doctor(args, project):
         except Exception as error:
             checks["lint"] = {"status": "unavailable", "detail": str(error)}
     return result("doctor", [], action, basic_research_ready=ready, bridge_requested=bridge_requested,
+                  throughline_ready=all(status == "installed" for status in checks["throughline_skills"].values()),
                   checks=checks, authentication="not-verified", host_connectivity="not-verified",
                   note="Optional bridge or Node absence does not block basic research. No persistent state was created.")
 
@@ -1541,6 +1629,7 @@ def probe(args, project):
     )
 
     workspace = {
+        "domain": project_domain(project)[0],
         "exists": exists,
         "initialized": initialized,
         "records": records,
@@ -1869,6 +1958,8 @@ def parser():
     root.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Print structured output")
     commands = root.add_subparsers(dest="command", required=True)
     for name, description in (("install", "Copy the skill and optional bundled runtime into a project"),
+                              ("domain", "Show or set the Throughline project domain"),
+                              ("memory", "Read or manage Throughline Memory using local project records"),
                               ("update", "Check or update a managed project from GitHub"),
                               ("init", "Create records and memory, or resume an existing workspace"),
                               ("focus", "Show the current research decision and affected work"),
@@ -1883,6 +1974,9 @@ def parser():
         command = commands.add_parser(name, help=description, description=description)
         command.add_argument("--project", default=argparse.SUPPRESS, help="Project directory (default: current directory)")
         command.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Print structured output")
+        if name == "domain":
+            command.add_argument("--set", dest="set_domain", choices=DOMAINS,
+                                 help="Set the default for new work in this project")
         if name == "install":
             command.add_argument("--upgrade", action="store_true", help="Back up and replace a differing managed installation")
             command.add_argument("--dry-run", action="store_true", help="Preview managed changes without writing to the project")
@@ -1927,6 +2021,8 @@ def parser():
         if name == "collaborate":
             command.add_argument("--node", help="Node >=24 executable path or command")
             command.add_argument("arguments", nargs=argparse.REMAINDER, help="Pass CLI arguments after --")
+        if name == "memory":
+            command.add_argument("arguments", nargs=argparse.REMAINDER, help="Memory command after --")
         if name == "workbench":
             command.add_argument("--node", help="Node >=24 executable path or command")
             command.add_argument("--bridge-db", help="Explicit path to bridge.sqlite")
@@ -1941,7 +2037,7 @@ def emit_output(command_name, output, structured):
         print(json_text(output), end="")
         return
     print(f"{command_name}: " + ("changed " + ", ".join(output["changed"]) if output["changed"] else "no files changed"))
-    for key in ("installed_version", "target_version", "source_commit", "mode", "status", "ok", "error_count", "warning_count", "daemon_status", "exit_code", "generated", "applied", "backup", "basic_research_ready", "note"):
+    for key in ("installed_version", "target_version", "source_commit", "mode", "domain", "domain_source", "status", "ok", "error_count", "warning_count", "daemon_status", "exit_code", "generated", "applied", "backup", "throughline_ready", "basic_research_ready", "note"):
         if key in output and output[key] is not None:
             print(f"{key}: {output[key]}")
     if output.get("planned_changes") and not output["changed"]:
@@ -1960,6 +2056,8 @@ def emit_output(command_name, output, structured):
         print("providers: " + json.dumps(output["providers"], ensure_ascii=False))
     if output.get("collaboration_skills"):
         print("collaboration skills: " + json.dumps(output["collaboration_skills"], ensure_ascii=False))
+    if output.get("throughline_skills"):
+        print("Throughline skills: " + json.dumps(output["throughline_skills"], ensure_ascii=False))
     if "errors" in output and output["errors"]:
         print("errors: " + json.dumps(output["errors"], ensure_ascii=False))
     if "host_connectivity" in output:
@@ -1986,12 +2084,18 @@ def main(argv=None):
             return workbench(args, project)
         if args.command == "collaborate":
             return collaborate(args, project)
+        if args.command == "memory":
+            forwarded = args.arguments[1:] if args.arguments[:1] == ["--"] else args.arguments
+            helper = Path(__file__).with_name("research_memory.py")
+            return subprocess.run([sys.executable, "-B", str(helper), "--project", str(project),
+                                   *(forwarded or ["--help"])], check=False).returncode
         if args.command == "watchdog":
             code, output = watchdog(args, project)
             emit_output("watchdog", output, structured)
             return code
         handlers = {
             "install": install,
+            "domain": domain,
             "update": update,
             "init": init,
             "connect": connect,

@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.8.0 — Throughline
+
+- Start with `$throughline` or choose a domain skill for engineering, writing, research or general coordination. Boost, Swarm and Teamwork remain independent choices.
+- Select a project type in Throughline Workspace or with `setup.py domain`. New Teamwork plans can check integration and recovery for engineering, or readability and accuracy for writing. Existing runs retain their original domain.
+- Access existing local records with `setup.py memory`. Upgrades keep the existing ledger, permissions, MCP names, updater and `$codex-research-orchestrator` entry.
+- The GitHub repository is now [Aoudsung/throughline-agents](https://github.com/Aoudsung/throughline-agents). See the [compatibility notes](docs/throughline.md#upgrading-from-codex-research-orchestrator).
+
 ## v1.7.0 — Evidence-driven collaboration and manual updates
 
 - The bilingual [workbench](docs/workbench.md) opens with the research question, a decision inbox, progress and findings. Switch between Chinese and English without leaving the current view. New projects include editable starter requests.
@@ -84,7 +91,7 @@ Released on 2026-11-01.
 - **Inline Cards + Spill Pointers:** Compact `<= 200`-char previews with SHA-256 digests and lossless `bridge://<kind>/<id>` pagination via `bridge_read_card`, plus `bridge_watchdog_status` and KV-cache-friendly deterministic anchor prefixes in `research_memory.py`.
 - **Attention-First Workbench, `builtInBase` 3-Way Upgrades & `SETUP.md`:** Surfaces `Needs human attention` (`Approve dispatch`, `Retry delivery`, `Answer & resume`), `HealthBoard` badges, and `Router Mode` controls at the top of Overview; tracks template baselines in `.research-orchestrator/baselines/` so `install --upgrade` never overwrites customized files; adds `probe`, `baselines`, and 4-level exit-code (`0/1/2/3`) `watchdog` CLI subcommands.
 
-## [v0.5.0 — Epic update: collaboration visualization](https://github.com/Aoudsung/codex-research-orchestrator/releases/tag/v0.5.0)
+## [v0.5.0 — Epic update: collaboration visualization](https://github.com/Aoudsung/throughline-agents/releases/tag/v0.5.0)
 
 Released on 2026-10-26.
 
@@ -95,4 +102,4 @@ Released on 2026-10-26.
 - Pause new executions and automatic follow-up while already admitted calls finish; resume with existing routes and session bindings.
 - Use a responsive English interface with desktop and mobile layouts, keyboard navigation, and a fictional demo that contacts no providers.
 
-See the [workbench guide](docs/workbench.md) and [validation results](docs/validation-v0.5.md). Earlier release notes are available on [GitHub Releases](https://github.com/Aoudsung/codex-research-orchestrator/releases).
+See the [workbench guide](docs/workbench.md) and [validation results](docs/validation-v0.5.md). Earlier release notes are available on [GitHub Releases](https://github.com/Aoudsung/throughline-agents/releases).

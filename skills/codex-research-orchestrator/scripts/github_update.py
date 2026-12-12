@@ -13,7 +13,7 @@ from http.client import HTTPException
 from pathlib import Path, PurePosixPath
 from urllib.request import Request, urlopen
 
-REPOSITORY = "Aoudsung/codex-research-orchestrator"
+REPOSITORY = "Aoudsung/throughline-agents"
 NAME = "codex-research-orchestrator"
 MAX_DOWNLOAD = 64 * 1024 * 1024
 MAX_EXPANDED = 128 * 1024 * 1024

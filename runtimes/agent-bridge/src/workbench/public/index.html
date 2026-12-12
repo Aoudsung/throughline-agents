@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#F3F6FA">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath fill='%23057265' d='M20 1C16 8 4 17 4 25c0 9 7 14 16 14s16-6 16-14C36 17 25 9 20 1Z'/%3E%3Cpath stroke='white' stroke-width='2.3' fill='none' d='M9 24q5-6 11-1t11-1M10 30q4-5 10-1t10-1'/%3E%3Ccircle fill='white' cx='20' cy='14' r='3'/%3E%3C/svg%3E">
-  <title>Research workbench</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect x='1' y='1' width='38' height='38' rx='12' fill='%23076c60'/%3E%3Cpath d='M8 11h24M20 11v13c0 5-2 7-7 7M9 19h4c4 0 7 3 7 7' stroke='%23fff' fill='none' stroke-linecap='round' stroke-width='3.2'/%3E%3Ccircle cx='30' cy='23' r='3.4' fill='%23ffd18d'/%3E%3C/svg%3E">
+  <title>Throughline Workspace</title>
   <link rel="stylesheet" href="/styles.css">
   <script src="/language.js"></script>
   <script type="module" src="/app.js"></script>
@@ -17,11 +17,11 @@
     <aside class="sidebar" aria-label="Workspace navigation" data-label-zh="工作台导航">
       <a class="brand" href="#overview">
         <svg class="brand-emblem" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-          <path fill="currentColor" d="M20 1C16 8 4 17 4 25c0 9 7 14 16 14s16-6 16-14C36 17 25 9 20 1Z"/>
-          <path stroke="#fff" stroke-linecap="round" stroke-width="2.2" d="M9 24q5-6 11-1t11-1M10 30q4-5 10-1t10-1"/>
-          <circle fill="#fff0bd" cx="20" cy="14" r="3.1"/>
+          <rect x="1" y="1" width="38" height="38" rx="12" fill="#076c60"/>
+          <path d="M8 11h24M20 11v13c0 5-2 7-7 7M9 19h4c4 0 7 3 7 7" stroke="#fff" fill="none" stroke-linecap="round" stroke-width="3.2"/>
+          <circle cx="30" cy="23" r="3.4" fill="#ffd18d"/>
         </svg>
-        <span class="brand-copy" data-zh="研究工作台">Research desk</span>
+        <span class="brand-copy"><strong data-zh="主线">Throughline</strong><span data-zh="工作台">Workspace</span></span>
       </a>
       <nav id="navigation" aria-label="Primary views" data-label-zh="主要页面"></nav>
       <div id="project-docs" class="project-docs"></div>
@@ -34,7 +34,7 @@
       <header class="topbar">
         <button type="button" class="project-identity" data-action="project">
           <span id="project-icon" aria-hidden="true"></span>
-          <strong id="project-name" data-zh="研究项目">Research project</strong>
+          <strong id="project-name" data-zh="当前项目">Current project</strong>
           <span class="sr-only" id="project-path"></span>
         </button>
         <button class="demo-banner" id="demo-banner" type="button" data-action="guide" hidden></button>
@@ -97,6 +97,7 @@
     </header>
     <div class="dialog-body">
       <button type="button" id="settings-guide" data-action="guide" class="text-button" data-zh="查看使用指南">Getting started</button>
+      <div id="domain-settings"></div>
       <h3 data-zh="显示语言与外观">Language &amp; appearance</h3>
       <div class="setting-row">
         <button class="button quiet" type="button" id="settings-language">简体中文</button>

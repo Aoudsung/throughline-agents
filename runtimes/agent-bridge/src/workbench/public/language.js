@@ -21,7 +21,7 @@ globalThis.workbenchLanguage = {
     'Independent review':'独立复核', 'Research lead':'研究负责人', 'Experiment planning':'实验设计', 'Implementation':'实现',
     'Source investigation':'资料核实', 'Engineering review':'工程复核', 'Analysis':'分析', 'Review and integration':'复核与整合',
     'Research':'研究', 'Lead':'负责人', 'Coordinator':'协调人', 'Review and verification':'检查与验证',
-    'Bridge':'团队协作', 'Records':'项目文档', 'Memory':'研究记录', 'Missing':'未创建', 'Empty':'暂无记录',
+    'Bridge':'团队协作', 'Records':'项目文档', 'Memory':'项目记录', 'Missing':'未创建', 'Empty':'暂无记录',
     'Error':'读取失败', 'Unreadable':'无法读取', 'Unavailable':'不可用', 'Unsupported':'暂不支持',
     'Off':'关闭', 'Observe':'只预览', 'Auto':'自动', 'High':'高', 'Low':'低', 'Normal':'普通', 'Urgent':'紧急',
     'Healthy':'正常', 'Idle':'空闲', 'Simulated':'模拟', 'Blind review':'独立复核', 'Blind analysis':'独立分析',

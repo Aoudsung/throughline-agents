@@ -3,10 +3,10 @@ name: codex-research-orchestrator
 description: Coordinate sustained research with source-backed continuation and authorized agent collaboration. Use to start or resume research, challenge a difficult result with Boost, run independent Swarm tracks, or coordinate dependent Teamwork milestones.
 license: MIT
 metadata:
-  version: "1.7.0"
+  version: "1.8.0"
 ---
 
-# Codex Research Orchestrator
+# Throughline Research · research workflow and compatibility entry
 
 Start from the decision the user needs. Identify the one uncertainty whose answer changes the next action. Do the cheapest authorized check that can distinguish the leading explanation from a credible alternative. Give the first usable finding early, with its limits. One owner can finish a bounded task.
 

@@ -1,4 +1,4 @@
-# Research Agent Bridge
+# Throughline Bridge
 
 An optional local MCP runtime for autonomous, reciprocal information exchange and task collaboration among **Claude Code, Antigravity, and Codex**.
 
@@ -15,13 +15,13 @@ its body in the chat. Reading the message clears its consumption attention.
 
 ## Recommended setup
 
-From the complete repository, run `python3 setup.py install --project /path/to/your-project`, then ask Codex to connect the peers you want. The installed setup helper creates real paths and project-scoped configuration; see the [getting-started guide](https://github.com/Aoudsung/codex-research-orchestrator/blob/main/docs/getting-started.md).
+From the complete repository, run `python3 setup.py install --project /path/to/your-project`, then ask Codex to connect the peers you want. The installed setup helper creates real paths and project-scoped configuration; see the [getting-started guide](https://github.com/Aoudsung/throughline-agents/blob/main/docs/getting-started.md).
 
 The manual command below is for users managing the runtime separately.
 
 ## Run a server
 
-The runtime also includes a local collaboration workbench. From this directory, try `node src/workbench/server.mjs --project . --demo --open` or open a project with `node src/workbench/server.mjs --project /path/to/project --open`. It needs no frontend build or npm install. The demo is fictional; live task creation, dispatch, messages, and pause/resume require explicit user actions. See the [workbench guide](https://github.com/Aoudsung/codex-research-orchestrator/blob/main/docs/workbench.md).
+The runtime also includes a local collaboration workbench. From this directory, try `node src/workbench/server.mjs --project . --demo --open` or open a project with `node src/workbench/server.mjs --project /path/to/project --open`. It needs no frontend build or npm install. The demo is fictional; live task creation, dispatch, messages, and pause/resume require explicit user actions. See the [workbench guide](https://github.com/Aoudsung/throughline-agents/blob/main/docs/workbench.md).
 
 Requires Node.js 24 or later. No npm packages are required.
 
@@ -50,7 +50,7 @@ The process speaks MCP over standard input and output and is normally started by
 
 The shared bridge tools are available through every adapter. Set `MCP_CALLER_AGENT` to the actual connecting client: `codex`, `claude-code`, or `antigravity`. Use the same absolute `AGENT_BRIDGE_DB` for participants in one collaboration. No task, account, or wakeup route is preloaded.
 
-Provider execution needs the corresponding installed CLI and its normal authentication. Common messaging and task operations can run without those CLIs. Read the [setup instructions](https://github.com/Aoudsung/codex-research-orchestrator/blob/main/docs/mcp-setup.md) before registering a server; the skill does not modify your global configuration automatically.
+Provider execution needs the corresponding installed CLI and its normal authentication. Common messaging and task operations can run without those CLIs. Read the [setup instructions](https://github.com/Aoudsung/throughline-agents/blob/main/docs/mcp-setup.md) before registering a server; the skill does not modify your global configuration automatically.
 
 ## Operating contract
 

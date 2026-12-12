@@ -1,0 +1,4 @@
+interface:
+  display_name: "Throughline · 主线"
+  short_description: "Choose a domain and coordinate one verified delivery"
+  default_prompt: "Use $throughline to pick the right workflow for this project and deliver the result with evidence."

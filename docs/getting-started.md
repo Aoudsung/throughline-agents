@@ -1,30 +1,28 @@
-# Start your first research project
+# Start your first Throughline project
 
-Give Codex a goal. It handles ordinary setup, keeps the research records, and works out the next useful step with you. You do not need to fill a long form or learn the internal commands.
+Open a project in Codex and describe a deliverable. [Choose a project type](throughline.md) to specialize the work for engineering, writing, research or general coordination.
 
 ## Install once in your project
 
 Use Python 3.11 or later. From a downloaded release or a clone of this repository, run:
 
 ```sh
-python3 setup.py install --project /path/to/your-research-project
+python3 setup.py install --project /path/to/my-project
 ```
 
 Replace the example path with your project directory. If you have not downloaded the repository yet:
 
 ```sh
-git clone https://github.com/Aoudsung/codex-research-orchestrator.git
-cd codex-research-orchestrator
-python3 setup.py install --project /path/to/your-research-project
+git clone https://github.com/Aoudsung/throughline-agents.git
+cd throughline-agents
+python3 setup.py install --project /path/to/my-project
 ```
 
-Open that project in Codex. Approve project trust or reload the host if it asks, then invoke `$codex-research-orchestrator` in a conversation or select it in the skill picker.
+Open that project in Codex. Approve project trust or reload the host if it asks, then invoke `$throughline` in a conversation or select it in the skill picker.
 
-The full bundle installs the skill in `.agents/skills/codex-research-orchestrator` and optional collaboration files in `.research-orchestrator/runtime/agent-bridge`. It does not set up accounts, connect other agents, or start background services. You can use the research skill without connecting any other provider.
+The bundle installs the primary skill, four domain skills, Boost, Swarm, Teamwork and the compatibility skill. The runtime is optional. Each installed project includes `.agents/skills/throughline/scripts/throughline.py` for command-line use without the checkout.
 
-Repeating the installation is safe. After installation, use the updater in your research workspace to get new framework files.
-
-If you installed only the standalone skill, you can start research immediately. Install the full bundle in the same project when you want the optional bridge runtime.
+Choose **Settings → Project type** in the live workspace, or run `python3 setup.py domain --project /path/to/my-project --set research` for a research project. Use `engineering`, `writing` or `general` for other work. The research onboarding examples below are specific to research.
 
 ## Updating a workspace
 

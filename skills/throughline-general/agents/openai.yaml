@@ -1,0 +1,4 @@
+interface:
+  display_name: "Throughline General"
+  short_description: "Reconcile inputs into a decision or an actionable plan"
+  default_prompt: "Use $throughline-general to turn these constraints and estimates into a plan with clear dependencies."

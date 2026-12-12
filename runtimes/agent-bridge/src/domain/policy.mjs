@@ -5,6 +5,7 @@ import {
   resolveCognitiveProfile,
   resolveIsolationProfile,
   sha256Hex,
+  usesResearchDiscipline,
 } from "./model.mjs";
 
 export const CORE_DEFAULT_PEERS = Object.freeze(["antigravity", "codex"]);
@@ -82,8 +83,9 @@ export function parseControlsLintPolicy(controlsText = "") {
       readFlag("forbid_claude_code", claudeExplicitlyDisabled) ||
       (Array.isArray(declaredPeers) && !declaredPeers.includes("claude-code")),
     strictWriteLocks: readFlag("strict_write_locks", true),
-    forbidSyntheticFallbacks: readFlag("forbid_synthetic_fallbacks", true),
-    requireClaimBinding: readFlag("require_claim_binding", true),
+    // Leave unspecified values open until the new task's domain is known.
+    forbidSyntheticFallbacks: readFlag("forbid_synthetic_fallbacks", undefined),
+    requireClaimBinding: readFlag("require_claim_binding", undefined),
     skipProShaCeremony: readFlag("skip_pro_sha_ceremony", true),
     forbidCoordinatorCoding: readFlag("forbid_coordinator_coding", true),
     enforceModelRoleTopology: readFlag("enforce_model_role_topology", true),
@@ -120,7 +122,7 @@ export function normalizePolicyInput({
 }
 
 /**
- * Compute deterministic SHA-256 fingerprint for current research controls & routing policy.
+ * Compute deterministic SHA-256 fingerprint for current project controls & routing policy.
  */
 export function computeControlVersion(policyInput = {}) {
   const normalized = normalizePolicyInput(policyInput);
@@ -267,7 +269,7 @@ export function revalidateMandate(
     return {
       ok: false,
       reasonCode: REASONS.CONTROL_VERSION_CHANGED,
-      detail: `controls.md changed (${mandate.control_version} -> ${snap.controlVersion}); idle/completed task requires Lead Researcher re-authorization before resume.`,
+      detail: `controls.md changed (${mandate.control_version} -> ${snap.controlVersion}); idle/completed task requires Lead re-authorization before resume.`,
     };
   }
 
@@ -347,7 +349,7 @@ export function diffPolicyEffects(
       peerRevoked,
       modeDowngraded,
       reasons,
-      summary: `[Control Update ${prevSnap.controlVersion} -> ${nextSnap.controlVersion}] Active constraints changed (${reasons.join(", ")}). Re-read .research-memory/controls.md before committing further state changes; call bridge_handback if your current task now exceeds mandate.`,
+      summary: `[Control Update ${prevSnap.controlVersion} -> ${nextSnap.controlVersion}] Active constraints changed (${reasons.join(", ")}). Re-read ${usesResearchDiscipline(task.metadata?.domain) ? ".research-memory/controls.md" : "the current project controls"} before committing further state changes. Call bridge_handback if your current task now exceeds mandate.`,
     });
   }
 

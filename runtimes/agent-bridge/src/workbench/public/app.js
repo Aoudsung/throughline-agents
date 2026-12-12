@@ -54,11 +54,47 @@ let chinese = (() => {
 const say = (english, chineseText) => chinese ? chineseText : english;
 const copy = globalThis.workbenchLanguage || {};
 const ui = text => chinese && Object.hasOwn(copy.terms || {}, text) ? copy.terms[text] : text;
-const makeViews = () => ({
+function domainCopy(snapshot, task) {
+  // A later project setting cannot describe an older, untagged task.
+  const domain = task && snapshot?.project?.domainSource === 'configured' ? task.domain : task?.domain ?? snapshot?.project?.domain;
+  const invalid = !task?.domain && snapshot?.project?.domainSource === 'invalid';
+  switch (domain) {
+    case 'research': return {
+      name:say('Research','科研'), goal:say('Research question','研究问题'), tasks:say('Research tasks','科研任务'),
+      title:say('What would you like to find out?', '你想先弄清楚什么问题？'),
+      prompt:say('Describe the question, the available data and what would count as evidence.', '写下研究问题、已有数据，以及什么证据能帮你判断。'),
+      action:say('Ask a research question','提出研究问题'),
+      review:say('Check the sources and review notes before accepting a finding.', '判断结论是否成立前，请先核对原始证据和复核意见。')
+    };
+    case 'engineering': return {
+      name:say('Engineering','工程'), goal:say('Engineering goal','工程目标'), tasks:say('Engineering tasks','工程任务'),
+      title:say('What should work differently?', '你想修复什么，或改进哪项功能？'),
+      prompt:say('Describe what happens now, what you expect and how to check the change.', '说明当前表现、预期效果，以及怎样确认改动有效。'),
+      action:say('Describe a change','描述改动需求'),
+      review:say('Compare the changes and test results with the expected behavior before accepting the work.', '验收前，请对照预期效果查看代码改动和测试结果。')
+    };
+    case 'writing': return {
+      name:say('Writing','写作'), goal:say('Writing brief','写作要求'), tasks:say('Writing tasks','写作任务'),
+      title:say('What are you writing, and who will read it?', '你想写什么，写给谁看？'),
+      prompt:say('Describe your readers, the main point and the format you have in mind.', '说说目标读者、想传达的重点，以及你需要的文稿形式。'),
+      action:say('Create a writing brief','写下文稿要求'),
+      review:say('Check the draft against your brief and verify quotations before sharing it.', '分享前，请对照写作要求审阅文稿，核实引用的原文。')
+    };
+    default: return {
+      name:invalid ? say('Unknown','未知') : say('General','通用'), goal:say('Project goal','项目目标'), tasks:say('Project tasks','项目任务'),
+      title:say('What would you like to get done?', '你想先完成哪件事？'),
+      prompt:say('Describe the result you need, the materials to use and any constraints.', '说明你期待的结果、可以使用的资料和需要遵守的限制。'),
+      action:say('Create your first task','创建第一个任务'),
+      review:say('Compare the result with the original request before accepting the work.', '验收前，请对照最初的要求核对交付结果。')
+    };
+  }
+}
+
+const makeViews = snapshot => ({
   overview:[say('Overview','项目概览'),say('Project overview','项目概览'),''],
-  tasks:[say('Tasks','任务管理'),say('Tasks','任务管理'),say('Open a task to see who owns it, what they need and how to continue.','点开一项任务，查看由谁负责、目前做到哪一步，以及如何继续。')],
+  tasks:[say('Tasks','任务管理'),domainCopy(snapshot).tasks,say('Open a task to see who owns it, what they need and how to continue.','点开一项任务，查看由谁负责、目前做到哪一步，以及如何继续。')],
   map:[say('Team','团队协作'),say('Team activity','团队协作'),say('Select a person to see their work, or a connection to read the conversation.','点成员看分工，点连线看他们交流了什么。')],
-  evidence:[say('Findings','研究发现'),say('Research findings','研究发现'),say('See what supports each finding. Open a record to check its sources and later revisions.','看看团队发现了什么。点开记录可以核对原文、依据和后续修订。')],
+  evidence:snapshot?.project?.domain !== 'research' ? [say('Records','项目记录'),say('Project records','项目记录'),say('Open a record to see its sources, revisions and related decisions.', '打开一条记录，核对原始资料、修订过程和相关决定。')] : [say('Findings','研究发现'),say('Research findings','研究发现'),say('See what supports each finding. Open a record to check its sources and later revisions.','看看团队发现了什么。点开记录可以核对原文、依据和后续修订。')],
   activity:[say('Updates','团队动态'),say('Updates','团队动态'),say('Catch up on messages, changes and checks. Open the original for context.','按时间查看团队的消息、修改和检查结果。点击原文了解完整经过。')]
 });
 let views = makeViews();
@@ -110,6 +146,7 @@ const state = {
   source:null, sourceVersion:0, pollTimer:null,
   exchangeCache:null
 };
+// Preserve the current tab's credentials and theme across the rename.
 const tokenKey = `research-workbench-token:${location.origin}${location.pathname}`;
 const themeKey = 'research-workbench-theme';
 let token = '';
@@ -369,7 +406,11 @@ function renderNavigation() {
   $('#view-description').textContent = description;
   $('#phase-filter').closest('label').hidden = !['overview','tasks'].includes(state.view);
   $('#agent-filter').closest('label').hidden = state.view === 'evidence';
-  $('#search').placeholder = chinese ? ({tasks:'搜索任务',map:'搜索成员或角色',evidence:'搜索研究发现',activity:'搜索已加载的动态'})[state.view] || '搜索' : state.view === 'map' ? 'Find a participant or role' : state.view === 'activity' ? 'Search loaded activity' : 'Search tasks and evidence';
+  $('#search').placeholder = ({
+    tasks:say('Search tasks','搜索任务'), map:say('Find a participant or role','搜索成员或角色'),
+    evidence:state.snapshot?.project?.domain === 'research' ? say('Search findings','搜索研究发现') : say('Search records','搜索项目记录'),
+    activity:say('Search loaded activity','搜索已加载的动态')
+  })[state.view] || say('Search','搜索');
   $('#clear-filters').hidden = !(state.query || state.agent || state.phase || state.kind || state.recordState);
 }
 function renderRouterControl(snapshot) {
@@ -386,6 +427,55 @@ function renderRouterControl(snapshot) {
     button.tabIndex = active && available ? 0 : -1;
   }
 }
+function domainSettings(snapshot) {
+  const { domain, domainSource, domainVersion } = snapshot.project || {};
+  const editable = snapshot.mode === 'live' && Boolean(domainVersion);
+  const source = ({
+    demo:say('This sample always uses the research examples.', '示例项目固定使用科研类型。'),
+    configured:say('Saved for this project.', '已为这个项目保存。'),
+    legacy:say('Detected from existing research files.', '根据已有的科研文件识别。'),
+    invalid:say('Could not read .throughline/domain.json. Check the file before creating new tasks.', '无法读取 .throughline/domain.json。请先检查文件，再创建任务。'),
+    default:say('This project has no saved preference yet.', '这个项目还未设置类型。')
+  })[domainSource] || '';
+  return `<h3><span id="domain-heading">${say('Project type','项目类型')}</span> <span class="domain-name">${domainCopy(snapshot).name}</span></h3>
+    <p class="hint" id="domain-hint">${source} ${editable ? say('Changes apply only to new tasks.', '更改只影响新任务。') : ''}</p>
+    ${editable ? `<div class="domain-controls">
+      <select id="domain-select" aria-labelledby="domain-heading" aria-describedby="domain-hint" data-version="${esc(domainVersion)}">
+        ${['general','engineering','writing','research'].map(value => `<option value="${value}" ${value === domain ? 'selected' : ''}>${domainCopy({project:{domain:value}}).name}</option>`).join('')}
+      </select>
+      <button type="button" class="button primary" id="domain-save" data-action="save-domain" ${domainSource === 'configured' ? 'disabled' : ''}>${say('Save','保存')}</button>
+    </div><p id="domain-status" class="dialog-message" role="status"></p>` : ''}
+    ${snapshot.mode === 'demo' ? '' : `<details class="domain-help"><summary>${say('Change the type from a terminal','通过命令行更改类型')}</summary>
+      <p class="hint">${say('In a terminal, run this from the Throughline source folder. Replace &lt;path&gt; with the project folder in quotes, then refresh this page.', '在终端进入 Throughline 源码目录，把 &lt;path&gt; 换成加引号的项目路径。运行命令后刷新本页。')}</p>
+      <pre class="record-json"><code>python3 setup.py domain --project &lt;path&gt; --set engineering</code></pre>
+      <p class="hint">${say('Choose general, research, engineering or writing after --set. This applies to new tasks.', '在 --set 后填 general（通用）、research（科研）、engineering（工程）或 writing（写作）。更改只影响新任务。')}</p>
+    </details>`}`;
+}
+
+async function saveDomain(button) {
+  const select = $('#domain-select');
+  const status = $('#domain-status');
+  const domain = select.value;
+  select.disabled = button.disabled = true;
+  button.textContent = say('Saving…','保存中…');
+  status.textContent = '';
+  try {
+    const saved = await api('/api/domain', { method:'POST', headers:{ 'If-Match':select.dataset.version }, body:{ domain } });
+    Object.assign(state.snapshot.project, saved);
+    renderProject();
+    await refresh();
+    toast(say('Project type saved for new tasks.', '已保存项目类型，新任务将使用这个设置。'));
+    $('#domain-select')?.focus();
+  } catch (error) {
+    const message = error.code === 'DOMAIN_CONFLICT' ? say('The settings changed or another save is in progress. Refresh and choose again.', '设置已变化或有人正在保存，请刷新后重新选择。') :
+      error.code === 'INVALID_CONFIGURATION' ? say('Check .throughline/domain.json before saving.', '请先检查 .throughline/domain.json。') :
+      say('Could not save. Check your connection and project folder permissions.', '未能保存，请检查连接和项目目录的写入权限。');
+    status.innerHTML = `${message} <button type="button" class="text-button" data-action="refresh">${say('Refresh','刷新')}</button>`;
+    select.disabled = button.disabled = false;
+    button.textContent = say('Save','保存');
+  }
+}
+
 function renderProject() {
   const snapshot = state.snapshot;
   const name = snapshot.project?.name || say("Unnamed project","未命名项目");
@@ -393,7 +483,16 @@ function renderProject() {
   $('#project-path').textContent = snapshot.project?.path || say("Project path not recorded","未记录项目路径");
   $('#project-icon').innerHTML = icon('folder');
   renderDocuments();
-  document.title = `${name} · ${say('Research desk','研究工作台')}`;
+  views = makeViews(snapshot);
+  const pending = $('#domain-select');
+  $('#domain-settings').innerHTML = domainSettings(snapshot);
+  // Preserve an unsaved choice on language or visibility changes only while
+  // the user is editing the same revision.
+  if ($('#preferences').open && pending && pending.dataset.version === snapshot.project?.domainVersion) {
+    $('#domain-select').value = pending.value;
+    $('#domain-save').disabled = snapshot.project.domainSource === 'configured' && pending.value === snapshot.project.domain;
+  }
+  document.title = `${name} · ${say('Throughline Workspace','主线工作台')}`;
   $('#demo-banner').hidden = snapshot.mode !== 'demo';
   $('#demo-banner').textContent = say('Demo project','示例项目');
   $('#demo-banner').title = say('Sample records only. Changes stay in memory.','仅含示例数据，操作不会影响真实项目。');
@@ -425,7 +524,9 @@ async function refresh() {
     state.lastSuccess = Date.now();
     state.capabilities = capabilityResult.status === 'fulfilled' ? capabilityResult.value : null;
     renderProject();
-    notice(capabilityResult.status === 'rejected' ? `Records loaded. Execution capabilities could not be read: ${capabilityResult.reason.message}` : '');
+    const invalidDomain = state.snapshot.project?.domainSource === 'invalid';
+    notice(invalidDomain ? say('Could not read the project type. Check .throughline/domain.json and refresh.', '无法读取项目类型。请检查 .throughline/domain.json 后刷新。') :
+      capabilityResult.status === 'rejected' ? `Records loaded. Execution capabilities could not be read: ${capabilityResult.reason.message}` : '', invalidDomain);
     await loadView();
     if (state.selection?.type === 'task') await selectTask(state.selection.id, false);
     else if (state.selection?.type === 'participant') renderParticipantInspector(state.selection.id);
@@ -940,7 +1041,8 @@ function miniTask(task) {
 }
 function documentName(doc) {
   const names = {
-    'charter.md':say('Study outline','研究说明'), 'controls.md':say('Scope & permissions','研究范围与权限'),
+    'charter.md':state.snapshot?.project?.domain === 'research' ? say('Study outline','研究说明') : say('Project outline','项目说明'),
+    'controls.md':say('Scope & permissions','范围与权限'),
     'state.md':say('Progress notes','进展记录'), 'project.md':say('Project settings','项目配置')
   };
   return names[doc.path?.split('/').pop()] || doc.title || doc.path;
@@ -957,7 +1059,7 @@ function renderDocuments() {
 // Display a short excerpt and retain the original verbatim in the source viewer.
 function excerpt(raw, limit = 96) {
   const lines = String(raw || '').split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
-  const start = lines.findIndex(line=>/^#{1,6}\s*(?:Question|研究问题|当前问题|当前进展|研究目标|进展摘要|Current state)/i.test(line));
+  const start = lines.findIndex(line=>/^#{1,6}\s*(?:Question|Project goal|Engineering goal|Writing brief|Goal|研究问题|当前问题|当前进展|研究目标|项目目标|工程目标|写作要求|进展摘要|Current state)/i.test(line));
   const usable = lines.slice(start < 0 ? 0 : start+1)
     .filter(line=>! /^(?:#|---|\||<|\x60{3}|Source: user-provided|This snapshot was created|Read controls\.md)/i.test(line))
     .map(line=>line.replace(/^[-*+]\s+/, '').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/[*\x60]/g,'').trim()).filter(Boolean);
@@ -970,19 +1072,21 @@ function projectStory(snapshot) {
   const summary = excerpt(snapshot.project?.currentStatePreview, 134);
   const hasTasks = (snapshot.recentTasks || []).length > 0;
   const hasRecords = hasTasks || snapshot.recentEvidence?.length > 0;
-  const title = question || (hasRecords ? snapshot.project?.name : say('What would you like to find out?', '你想先弄清楚什么问题？'));
-  const next = summary || (hasRecords ? say('Review what needs a decision, then explore the work and its sources.', '先看看哪些事情需要你决定，再核对任务和相关依据。') :
-    say('Start with one question. You can review the plan before anyone starts work.', '先写下你想解决的问题。保存任务后，你可以先检查安排，再决定何时开始。'));
+  const domain = domainCopy(snapshot);
+  const title = question || (hasRecords ? snapshot.project?.name : domain.title);
+  const next = summary || (hasRecords ? say('Review what needs a decision, then explore the work and its sources.', '先看看哪些事情需要你决定，再核对任务和相关依据。') : domain.prompt);
   const start = !hasRecords && snapshot.sources?.bridge?.status !== 'error';
-  return `<section class="research-story" aria-labelledby="research-question">
+  const label = question || snapshot.project?.domainSource === 'invalid' ? domain.goal : chinese ? domain.name + '项目' : domain.name + ' project';
+  return `<section class="project-story${snapshot.project?.domain === 'research' ? ' estuary' : ''}" aria-labelledby="project-goal">
     <div class="story-copy">
-      <div class="story-label">${icon('compass')}${question ? say('Research question','当前研究问题') : hasRecords ? say('Current project','当前项目') : say('Get started','开始研究')}</div>
-      <h2 id="research-question">${esc(title)}</h2>
+      <div class="story-label">${icon('compass')}${label}</div>
+      <h2 id="project-goal">${esc(title)}</h2>
       <p>${esc(next)}</p>
-      <button type="button" class="story-action" data-action="${start ? 'create' : 'project'}">${start ? say('Create your first task','创建第一个任务') : say('Project details','查看项目详情')}${icon('right')}</button>
+      <button type="button" class="story-action" data-action="${start ? 'create' : 'project'}">${start ? domain.action : say('Project details','查看项目详情')}${icon('right')}</button>
     </div>
   </section>`;
 }
+
 function attentionCopy(item) {
   const demo = state.snapshot?.mode === 'demo';
   const taskName = state.snapshot?.recentTasks?.find(task=>task.id===item.taskId)?.title;
@@ -1076,14 +1180,31 @@ function updatesMarkup(snapshot) {
       `<p class="desk-empty">${say('Messages, changes and reviews will appear here as the work progresses.', '有了新的消息、修改或检查结果，你会在这里看到。')}</p>`}</section>`;
 }
 function findingsMarkup(snapshot) {
+  const research = snapshot.project?.domain === 'research';
   const recent=(snapshot.recentEvidence || []).filter(item=>!['withdrawn','superseded'].includes(item.recordState)).slice(0,3);
-  return `<section class="desk-panel findings-panel"><header><h2>${say('Recent findings','最新发现')}</h2><a href="#evidence">${say('All findings','查看全部')}${icon('right')}</a></header>
+  return `<section class="desk-panel findings-panel"><header><h2>${research ? say('Recent findings','最新发现') : say('Recent records','最新记录')}</h2><a href="#evidence">${research ? say('All findings','查看全部') : say('All records','查看全部')}${icon('right')}</a></header>
     ${recent.map(item=>`<button class="finding-row" type="button" data-action="evidence" data-id="${esc(item.id)}">
       <span class="finding-icon">${icon(item.kind==='source'?'document':item.kind==='decision'?'check':'book')}</span>
       <span><strong>${esc(item.title)}</strong><small>${esc(label(item.kind))} · ${esc(label(item.claimStatus || item.recordState))}</small></span></button>`).join('') ||
-      `<p class="desk-empty">${say('Research notes and the evidence behind them will appear here once recorded.', '记录研究发现后，你可以从这里查看依据和原文。')}</p>`}</section>`;
+      `<p class="desk-empty">${research ? say('Research notes and their sources will appear here.', '记录研究发现后，你可以从这里查看依据和原文。') : say('Saved project notes and decisions will appear here.', '记录项目进展和决定后，你可以在这里查看。')}</p>`}</section>`;
 }
 function startingPoints() {
+  const domain = state.snapshot?.project?.domain;
+  if (domain === 'engineering') return [
+    ['book','',say('Trace a user action','梳理功能流程'),say('Trace one user action from the screen to the saved result. List the key files and explain where errors are handled.', '选一个用户操作，从界面一直追踪到结果保存。列出关键文件，说明每一步怎样处理错误。')],
+    ['review','boost',say('Review a code change','复核代码改动'),say('Read the latest changes. Describe a case that might break and suggest a test that would catch it. Cite the relevant lines.', '检查最近的改动，找出一种可能出错的情形，标明代码位置，给出能发现问题的测试方法。')],
+    ['compass','teamwork',say('Plan a safe release','制定发布计划'),say('Read the release notes and list the checks, rollout steps and reasons to roll back. Prepare a plan only.', '阅读版本说明，列出发布前的检查、上线步骤和需要回退的情况。只写计划，不执行发布。')]
+  ];
+  if (domain === 'writing') return [
+    ['book','',say('Turn notes into an outline','把笔记整理成提纲'),say('Read the notes and draft an outline for a first-time reader. Give each section one main point and list the sources to cite.', '阅读笔记，为第一次接触这个话题的读者拟一份提纲。每节写明一个重点，列出要引用的资料。')],
+    ['review','boost',say('Edit the opening','修改开头'),say('Read the draft as a new reader. Flag unclear phrases, then propose a shorter opening that keeps the original meaning.', '从新读者的角度读一遍初稿，指出不易理解的地方，再写一版更短的开头，保留原意。')],
+    ['compass','teamwork',say('Prepare a final draft','准备定稿'),say('Check the facts and quotations against the sources. Then suggest a revised draft and list any details the author still needs to confirm.', '先对照资料核实事实和引文，再给出修改稿，列出仍需作者确认的细节。')]
+  ];
+  if (domain !== 'research') return [
+    ['book','',say('Summarize the project','整理项目进展'),say('Read the project notes. Summarize the goal, decisions made and open questions. Link each point to its source.', '阅读项目资料，归纳目标、已有决定和待确认的问题，标明每一项的出处。')],
+    ['review','boost',say('Compare two options','比较两种方案'),say('Compare the two proposals against the same goals, timeline and budget. Recommend one and explain what could change your choice.', '按同样的目标、工期和预算比较两份方案。推荐一种，说明什么情况会让你改变选择。')],
+    ['compass','teamwork',say('Plan the next steps','安排下一步'),say('Turn the meeting notes into a plan. List each task, who can take it on and what needs to happen first. Flag missing details.', '把会议记录整理成计划，列出任务、建议负责人和先后顺序，标出需要补充的信息。')]
+  ];
   return [
     ['book','',say('Understand the project','了解已有资料'),say('Read the project notes. Explain the main question, what is already known and what still needs checking. Cite the relevant files.', '请读项目资料，用日常语言说明研究问题、已有发现和还需验证的内容，标明资料出处。')],
     ['review','boost',say('Check a result','核对一个结论'),say('Check the evidence behind the main conclusion. Find a possible counterexample and explain how it would change the conclusion.', '核对主要结论的依据，找出一个可能的反例，并说明它是否会改变结论。')],
@@ -1153,7 +1274,7 @@ function renderTasks() {
   const tasks = state.items;
   let body;
   if (!tasks.length) {
-    body = emptyMarkup(say('No tasks to show','没有可显示的任务'), state.query || state.agent || state.phase ? say("No tasks match these filters. Clear the filters to see the workspace.","没有符合条件的任务。重置筛选可查看所有任务。") : say("Create a task with a clear question, an owner, and an explicit scope. Dispatch is a separate action.","新建任务，写下要解决的问题。保存后可以再决定何时开始。"), state.query || state.agent || state.phase ? 'clear' : 'create', state.query || state.agent || state.phase ? say("Clear filters","重置筛选") : say("Create task","新建任务"), 'tasks');
+    body = emptyMarkup(say('No tasks to show','没有可显示的任务'), state.query || state.agent || state.phase ? say("No tasks match these filters. Clear the filters to see the workspace.","没有符合条件的任务。重置筛选可查看所有任务。") : domainCopy(state.snapshot).prompt, state.query || state.agent || state.phase ? 'clear' : 'create', state.query || state.agent || state.phase ? say("Clear filters","重置筛选") : domainCopy(state.snapshot).action, 'tasks');
   } else if (state.taskLayout === 'list') {
     body = `<div class="task-table"><table><thead><tr><th scope="col">${say("Task","任务")}</th><th scope="col">${say("Owner","负责人")}</th><th scope="col">${say("Phase","状态")}</th><th scope="col">${say("Updated","最近更新")}</th></tr></thead><tbody>${tasks.map(task => `<tr class="${state.selection?.type === 'task' && state.selection.id === task.id ? 'selected' : ''}" data-task-row="${esc(task.id)}">
       <td>
@@ -1186,7 +1307,7 @@ function renderTasks() {
   $('#content').innerHTML = `${phaseCompositionMarkup(phaseTasks, { filteredNote: !canShowCompletePhases })}
     <div class="toolbar"><p class="tabular">${count(tasks.length)} ${say('tasks shown','项任务')}${state.hasMore ? say(' · more available','，下方可查看更多') : ''}</p><div class="segmented" role="group" aria-label="${say("Task layout","任务布局")}"><button type="button" data-action="layout" data-layout="list" class="${state.taskLayout === 'list' ? 'active' : ''}" aria-pressed="${state.taskLayout === 'list'}">${icon('list')}<span>${say("List","列表")}</span></button><button type="button" data-action="layout" data-layout="board" class="${state.taskLayout === 'board' ? 'active' : ''}" aria-pressed="${state.taskLayout === 'board'}">${icon('board')}<span>${say("Board","看板")}</span></button></div></div>
     ${body}${pagination()}
-    <p class="hint">${say("Task completion records execution state. Scientific acceptance requires the corresponding evidence and review.","任务完成后，还需要核对证据和复核意见，才能判断结论是否成立。")}</p>`;
+    <p class="hint">${domainCopy(state.snapshot).review}</p>`;
 }
 
 function computeLineageLayers(items) {
@@ -1421,7 +1542,7 @@ function renderEvidence() {
     }
   }
   const body = !items.length
-    ? emptyMarkup(say("No evidence records here","暂无研究发现"), state.query || state.kind || state.recordState ? say("No memory records match these filters.","没有符合条件的研究记录。") : say('Check the project files to see whether the research records are available.', '打开项目资料，检查是否已有可用的研究记录。新项目可在 Codex 中请负责人记录第一条发现。'), state.query || state.kind || state.recordState ? 'clear' : 'project', state.query || state.kind || state.recordState ? say("Clear filters","重置筛选") : say("Inspect project sources","查看数据来源"), 'evidence')
+    ? emptyMarkup(say("No records to show","暂无记录"), state.query || state.kind || state.recordState ? say("No records match these filters.","没有符合条件的记录。") : say('Open the project details to check which sources are available.', '打开项目详情，查看哪些资料可以读取。'), state.query || state.kind || state.recordState ? 'clear' : 'project', state.query || state.kind || state.recordState ? say("Clear filters","重置筛选") : say("Inspect project sources","查看数据来源"), 'evidence')
     : state.evidenceLayout === 'lineage'
       ? evidenceLineageMarkup(items)
       : `<div class="evidence-grid">${items.map(item => {
@@ -1438,10 +1559,10 @@ function renderEvidence() {
     <p class="tabular">${count(items.length)} ${say('records shown','条记录')}</p>
     <div class="toolbar-controls">
       <label class="select-field"><span class="sr-only">${say("Filter by evidence record state","按记录状态筛选")}</span><select id="evidence-state"><option value="">${say("All record states","全部状态")}</option>${[...new Set(['current','needs_review','withdrawn','superseded',...items.map(item=>item.recordState).filter(Boolean),state.recordState].filter(Boolean))].map(value=>`<option value="${esc(value)}" ${state.recordState===value?'selected':''}>${esc(label(value))}</option>`).join('')}</select></label>
-      <div class="segmented" role="group" aria-label="${say("Evidence display","研究发现布局")}"><button type="button" data-action="evidence-layout" data-layout="cards" class="${state.evidenceLayout === 'cards' ? 'active' : ''}" aria-pressed="${state.evidenceLayout === 'cards'}">${icon('cards')}<span>${say("Cards","卡片")}</span></button><button type="button" data-action="evidence-layout" data-layout="lineage" class="${state.evidenceLayout === 'lineage' ? 'active' : ''}" aria-pressed="${state.evidenceLayout === 'lineage'}">${icon('lineage')}<span>${say("Lineage","关系图")}</span></button></div>
+      <div class="segmented" role="group" aria-label="${say("Record layout","记录布局")}"><button type="button" data-action="evidence-layout" data-layout="cards" class="${state.evidenceLayout === 'cards' ? 'active' : ''}" aria-pressed="${state.evidenceLayout === 'cards'}">${icon('cards')}<span>${say("Cards","卡片")}</span></button><button type="button" data-action="evidence-layout" data-layout="lineage" class="${state.evidenceLayout === 'lineage' ? 'active' : ''}" aria-pressed="${state.evidenceLayout === 'lineage'}">${icon('lineage')}<span>${say("Lineage","关系图")}</span></button></div>
     </div>
   </div>
-  <div class="view-filters" role="group" aria-label="${say("Evidence kind","发现类型")}">
+  <div class="view-filters" role="group" aria-label="${say("Record type","记录类型")}">
     <button type="button" class="filter-chip ${!state.kind ? 'active' : ''}" data-action="kind" data-kind="" aria-pressed="${!state.kind}">${say("All kinds","全部")}</button>
     ${[...new Set([...kinds, state.kind].filter(Boolean))].map(kind => `<button type="button" class="filter-chip ${state.kind === kind ? 'active' : ''}" data-action="kind" data-kind="${esc(kind)}" aria-pressed="${state.kind === kind}">${esc(label(kind))}</button>`).join('')}
   </div>
@@ -1493,9 +1614,9 @@ function renderDefaultInspector() {
     : '';
   $('#inspector').innerHTML = inspectorHeader(say("Project context","项目详情")) + (snapshot ? `
     <div class="question-block">
-      <span class="small-label">${say("Research question","研究问题")}</span>
-      <h2>${esc(excerpt(snapshot.project?.question, 500) || snapshot.project?.question || say('No research question recorded yet.','还没有记录研究问题。'))}</h2>
-      <p class="question-source">${esc(snapshot.project?.questionSource || say("Question source not recorded","未记录问题来源"))}</p>
+      <span class="small-label">${domainCopy(snapshot).goal}</span>
+      <h2>${esc(excerpt(snapshot.project?.question, 500) || snapshot.project?.question || say('No project brief recorded yet.','还没有记录项目说明。'))}</h2>
+      <p class="question-source">${esc(snapshot.project?.questionSource || say("Source not recorded","未记录来源"))}</p>
     </div>
     ${snapshot.project?.currentStatePreview ? `<p class="description">${esc(excerpt(snapshot.project.currentStatePreview, 500) || snapshot.project.currentStatePreview)}</p>` : ''}
     <section class="inspector-section">
@@ -1514,7 +1635,7 @@ function renderDefaultInspector() {
       <p class="hint">${snapshot.control?.paused ? say("New execution and automatic continuation are held. Already admitted calls may finish.","新任务和自动跟进已暂停，已开始的工作可以继续。") : say("Dispatch remains an explicit action. Reads and task creation do not start a provider.","只有确认开始执行后才会调用模型。查看和创建任务不会启动模型。")}</p>
       ${snapshot.control?.reason ? `<p class="hint">Reason: ${esc(snapshot.control.reason)}</p>` : ''}
       <p class="hint tabular">${count(snapshot.control?.activeOperations)} ${say('operations tracked here. Other clients may have active calls.', '个操作由此工作台记录。其他客户端可能还有正在进行的任务。')}</p>
-    </section>` : `<p class="description">${say("The selected project’s question and source availability will appear here once access is established.","连接成功后，这里会显示研究问题和可用的资料。")}</p>`);
+    </section>` : `<p class="description">${say("Connect to see the project goal and available sources.","连接成功后，这里会显示项目目标和可用的资料。")}</p>`);
 }
 function showInspector() {
   const panel = $('#inspector');
@@ -1641,6 +1762,7 @@ async function selectTask(id, open = true) {
 
 function renderTaskInspector() {
   const detail = state.detail, task = detail.task;
+  const taskDomain = domainCopy(state.snapshot, task);
   const collaboration = detail.collaboration;
   const collaborationRoot = collaboration?.taskId === task.id;
   const dispatchDisabled = collaborationRoot || state.snapshot?.control?.paused === true || !state.capabilities?.dispatchAvailable || !task.requiredModel || ['running','pending'].includes(detail.operation?.state);
@@ -1659,6 +1781,7 @@ function renderTaskInspector() {
       <dt>${say('Task ID','任务编号')}</dt><dd class="mono-id">${esc(task.id)}</dd>
       <dt>${say("Owner","负责人")}</dt><dd><span class="participant-cell">${avatar(task.assignedTo)}<span>${esc(person(task.assignedTo))}</span></span></dd>
       <dt>${say("From","发起人")}</dt><dd><span class="participant-cell">${avatar(task.fromAgent)}<span>${esc(person(task.fromAgent))}</span></span></dd>
+      ${task.domain ? `<dt>${say('Project type at creation','创建时的项目类型')}</dt><dd>${taskDomain.name}</dd>` : ''}
       <dt>${say("Role","角色")}</dt><dd>${esc(label(task.role))}</dd>
       <dt>${say("Isolation","信息共享")}</dt><dd>${esc(label(task.isolationProfile || 'shared'))}</dd>
       <dt>${say("Task status","任务状态")}</dt><dd>${esc(label(task.status))}</dd>
@@ -1682,7 +1805,7 @@ function renderTaskInspector() {
     ${task.errorPreview ? `<div class="inline-error space-top-16">${esc(task.errorPreview)}<div>${sourceButton('task', task.id, say("Read full error","查看完整错误"), task.title, 'error')}</div></div>` : ''}
     <div class="inspector-tabs" role="tablist" aria-label="${say("Task record sections","任务详情栏目")}">${[['messages',say("Messages","消息")],['patches',say("Artifacts","修改")],['validations',say("Checks","检查")],['scope',say("Scope","范围")],...(collaboration && detail.workRun ? [['board',say("Board","看板")]] : [])].map(([key,title]) => `<button type="button" role="tab" id="tab-${key}" aria-controls="task-detail-panel" aria-selected="${state.detailTab === key}" tabindex="${state.detailTab === key ? '0' : '-1'}" class="${state.detailTab === key ? 'active' : ''}" data-action="detail-tab" data-tab="${key}">${title}${groups[key] ? ` <span class="tabular">${groups[key].length}</span>` : ''}</button>`).join('')}</div>
     <div id="task-detail-panel" role="tabpanel" aria-labelledby="tab-${state.detailTab}">${taskDetailContent()}</div>
-    <p class="hint">${say("Scientific support is recorded in the research evidence view.","要核对研究结论，请前往“研究发现”。")}</p>`;
+    <p class="hint">${taskDomain.review}</p>`;
 }
 
 const makeCollaborationActions = () => ({
@@ -2125,7 +2248,7 @@ function selectEvidence(id, open = true) {
   state.selection = { type: 'evidence', id };
   state.detail = null;
   const dependents = uniquePool.filter(other => (other.dependsOn || []).map(String).includes(String(item.id)));
-  $('#inspector').innerHTML = inspectorHeader(say("Evidence record","研究发现详情")) + `
+  $('#inspector').innerHTML = inspectorHeader(say("Record details","记录详情")) + `
     <span class="mono-id inspector-id">${esc(label(item.kind))} · #${esc(item.id)}</span>
     <h2>${esc(item.title)}</h2>
     <div class="status-row space-top-12">${badge(item.claimStatus || item.recordState)}</div>
@@ -2150,7 +2273,7 @@ function selectEvidence(id, open = true) {
       <h3>${say("Referenced by (downstream)","哪些记录引用了它")}</h3>
       ${dependents.length ? dependents.map(child => `<div class="dependency-source"><button type="button" class="text-button" data-action="evidence" data-id="${esc(child.id)}">#${esc(child.id)} · ${esc(child.title)}</button><span class="dep-kind">${esc(label(child.kind))}</span></div>`).join('') : `<p class="empty-inline">${say("No loaded records depend on this record.","已加载的记录中还没有引用它的内容。")}</p>`}
     </section>
-    <div class="model-note">${say("Read the original wording before relying on a claim. Record state and claim status are declarations from research memory.","引用观点之前，请先查看原文，确认适用条件。")}</div>`;
+    <div class="model-note">${say("Check the scope and sources in the original record before relying on a claim.","引用观点之前，请先查看原文，确认适用条件。")}</div>`;
   if (open) showInspector();
   renderView();
 }
@@ -2279,9 +2402,9 @@ function helpPanel() {
     ['plus',say('Describe what you need','写下你想解决的问题'),say('Choose New task. Add a goal, the material to use and what a good answer should include. Saving does not start a model.', '点「新建任务」，说明目标、可用资料和你期待的结果。保存只会创建记录，不会启动模型。')],
     ['map',say('Choose how to work','选择合适的工作方式'),say('Pick one person for a simple task, Boost for a second opinion, Swarm for independent checks or Teamwork for a project with several stages.', '简单任务交给一位成员。需要第二种意见选 Boost，多条线索一起查选 Swarm，分阶段完成选 Teamwork。')],
     ['tasks',say('Check the next action','知道接下来要做什么'),say('For a single task, set a model and review the details before choosing Start. A team request is handed to the project lead. Requests for your input appear on Overview.', '单人任务要先指定模型，再从任务详情确认开始。多人任务由项目负责人接手安排。需要你决定的事情会列在概览里。')],
-    ['book',say('Check the reasoning','核对结论和证据'),say('Open Findings to trace the supporting records. Finishing a task alone does not verify a claim.', '去「研究发现」核对原始记录。完成一项任务，只说明工作已做完，还需要证据来判断结论。')]
+    ['book',say('Review the result','核对交付结果'),domainCopy(state.snapshot).review]
   ];
-  openDialog(`${dialogHeader('',say('Using the research desk','怎样使用研究工作台？'),demo?
+  openDialog(`${dialogHeader('',say('Using Throughline Workspace','怎样使用主线工作台？'),demo?
     say('This is a fictional example. Changes stay in this demo until its server stops. No providers are contacted.', '这里是示例项目。你可以放心试用，操作只在演示服务运行期间保留，不会调用真实模型。'):
     say('Begin with your goal. Open the details only when you need them.', '从一个目标开始。需要时再展开高级选项。'))}
     <div class="dialog-body how-to">${guide.map(([symbol,title,text])=>`<div><span>${icon(symbol)}</span><div><h3>${title}</h3><p>${text}</p></div></div>`).join('')}</div>
@@ -2346,14 +2469,15 @@ function updateCollaborationForm(form) {
 }
 function showCreate() {
   const demo = state.snapshot?.mode==='demo';
+  const domain = domainCopy(state.snapshot);
   openDialog(`${dialogHeader('',say('New task','新建任务'),demo?
     say('Try a sample or write your own. This demo will not run a model.', '可以试用示例，也可以自己填写。演示项目不会调用真实模型。'):
     say('Describe the result you need. You can review the task before it starts.', '写下你希望得到的结果，保存后再确认是否开始。'))}
     <form id="create-form"><div class="dialog-body">
       <div class="form-field"><div class="field-head"><label for="task-title">${say('Task title','任务名称')}</label><button type="button" class="text-button" data-action="example">${say('Fill in an example','填入示例')}</button></div>
-        <input id="task-title" name="title" required maxlength="200" placeholder="${say('For example, check a surprising result','例如，核对两份报告中不一致的结果')}"></div>
-      <div class="form-field"><label for="task-prompt">${say('What would you like to resolve?', '希望团队帮你做什么？')}</label>
-        <textarea id="task-prompt" name="prompt" required rows="3" maxlength="64000" placeholder="${say('What should be checked? Which files can we use? What should the answer include?', '说说遇到的问题、可用的资料，以及你期待的结果。')}"></textarea></div>
+        <input id="task-title" name="title" required maxlength="200" placeholder="${esc(startingPoints()[1][2])}"></div>
+      <div class="form-field"><label for="task-prompt">${say('What should the team do?', '希望团队帮你做什么？')}</label>
+        <textarea id="task-prompt" name="prompt" required rows="3" maxlength="64000" placeholder="${esc(domain.prompt)}"></textarea></div>
       ${collaborationFields()}
       <div data-manual-task-fields class="form-grid owner-fields">
         <div class="form-field"><label for="task-owner">${say('Assign to','交给谁')}</label><select id="task-owner" name="assignedTo"><option value="codex">Codex</option><option value="claude-code">Claude Code</option><option value="antigravity">Antigravity</option></select></div>
@@ -2391,8 +2515,9 @@ function fillExample() {
     $('.dialog-message',form).textContent = say('Your draft was kept. Clear both fields to use the example.', '已保留你写的内容。清空上面两栏后可以填入示例。');
     return;
   }
-  title.value = say('Check the strongest claim','核对最重要的结论');
-  prompt.value = say('Read the project notes. Find the most important claim, show what supports it and name one observation that would change it. Cite the original passages.','请阅读项目资料，找出最重要的一条结论。列出支持它的证据、可能推翻它的情况，并标明原文位置。');
+  const [, , exampleTitle, examplePrompt] = startingPoints()[1];
+  title.value = exampleTitle;
+  prompt.value = examplePrompt;
   $('.dialog-message',form).textContent = '';
   prompt.focus();
 }
@@ -2454,7 +2579,7 @@ function showDispatch() {
   const effortOptions = (state.capabilities?.dispatchEfforts || []).map(effort =>
     `<option value="${esc(effort)}">${esc(effort === 'xhigh' ? say("Extra high (xhigh)","很高") : label(effort))}</option>`
   ).join('');
-  openDialog(`${dialogHeader(say("Explicit dispatch","确认执行"),say("Start this assignment?","开始执行这项任务吗？"),say("This admits one provider operation with the recorded task, model, scope, and session bindings.","请核对执行成员、模型和可以访问的文件。确认后将启动一次调用。"))}<form id="dispatch-form" data-task="${esc(task.id)}"><div class="dialog-body"><div class="confirmation-summary"><h3>${esc(task.title)}</h3><dl class="detail-meta"><dt>${say("Provider","执行方")}</dt><dd>${esc(person(task.assignedTo))}</dd><dt>${say("Requested model","指定模型")}</dt><dd>${esc(task.requiredModel || say("Not recorded","未记录"))}</dd><dt>${say("Session","会话")}</dt><dd class="mono-id">${esc(task.boundConversationId || task.requiredConversationId || say("New binding","新会话"))}</dd><dt>${say("Read roots","可以读取")}</dt><dd>${esc((task.readRoots || []).join(', ') || say("None recorded","无"))}</dd><dt>${say("Write roots","可以修改")}</dt><dd>${esc((task.writeRoots || []).join(', ') || say("None recorded","无"))}</dd></dl></div><p class="capability">${icon('info')}${state.snapshot.mode==='demo' ? say('Example only','仅供演示') : provider?.executableAvailable ? say('The app is installed. Account access has not been verified.', '执行工具已安装，尚未验证账户权限。') : say('The local provider app was not detected. Check its installation.', '暂时没有找到执行工具，请检查是否已安装。')}</p><div class="form-grid space-top-20"><div class="form-field"><label for="dispatch-effort">${say("Reasoning effort","推理强度")}</label><select id="dispatch-effort" name="effort" aria-describedby="dispatch-effort-hint"><option value="" selected>${esc(automatic.name)}</option>${effortOptions}</select><small id="dispatch-effort-hint">${esc(automatic.hint)}</small></div><div class="form-field"><label for="dispatch-timeout">${say("Timeout (seconds)","最长等待时间（秒）")}</label><input id="dispatch-timeout" name="timeoutSeconds" type="number" min="1" max="600" step="1" value="120" required></div></div><div class="scope-note">${state.snapshot.mode === 'demo' ? `<strong>${say("Simulated demo operation","模拟执行")}</strong><p>${say("No provider will be contacted.","演示中不会调用真实模型。")}</p>` : `<strong>${say("This can start a real provider call.","这会启动一次真实的模型调用。")}</strong><p>${say("Provider permissions and model access must be available. A successful operation does not mark the task complete or accept its scientific result.","需要有权使用所选模型。调用成功后，还要核对任务结果。")}</p>`}</div><div class="dialog-message" role="status"></div></div><footer class="dialog-footer"><button type="button" class="button quiet" data-close="action-dialog">${say("Cancel","取消")}</button><button type="submit" class="button primary">${icon('play')}${state.snapshot.mode === 'demo' ? say("Simulate dispatch","模拟执行") : say("Dispatch task","确认开始")}</button></footer></form>`);
+  openDialog(`${dialogHeader(say("Explicit dispatch","确认执行"),say("Start this assignment?","开始执行这项任务吗？"),say("This admits one provider operation with the recorded task, model, scope, and session bindings.","请核对执行成员、模型和可以访问的文件。确认后将启动一次调用。"))}<form id="dispatch-form" data-task="${esc(task.id)}"><div class="dialog-body"><div class="confirmation-summary"><h3>${esc(task.title)}</h3><dl class="detail-meta"><dt>${say("Provider","执行方")}</dt><dd>${esc(person(task.assignedTo))}</dd><dt>${say("Requested model","指定模型")}</dt><dd>${esc(task.requiredModel || say("Not recorded","未记录"))}</dd><dt>${say("Session","会话")}</dt><dd class="mono-id">${esc(task.boundConversationId || task.requiredConversationId || say("New binding","新会话"))}</dd><dt>${say("Read roots","可以读取")}</dt><dd>${esc((task.readRoots || []).join(', ') || say("None recorded","无"))}</dd><dt>${say("Write roots","可以修改")}</dt><dd>${esc((task.writeRoots || []).join(', ') || say("None recorded","无"))}</dd></dl></div><p class="capability">${icon('info')}${state.snapshot.mode==='demo' ? say('Example only','仅供演示') : provider?.executableAvailable ? say('The app is installed. Account access has not been verified.', '执行工具已安装，尚未验证账户权限。') : say('The local provider app was not detected. Check its installation.', '暂时没有找到执行工具，请检查是否已安装。')}</p><div class="form-grid space-top-20"><div class="form-field"><label for="dispatch-effort">${say("Reasoning effort","推理强度")}</label><select id="dispatch-effort" name="effort" aria-describedby="dispatch-effort-hint"><option value="" selected>${esc(automatic.name)}</option>${effortOptions}</select><small id="dispatch-effort-hint">${esc(automatic.hint)}</small></div><div class="form-field"><label for="dispatch-timeout">${say("Timeout (seconds)","最长等待时间（秒）")}</label><input id="dispatch-timeout" name="timeoutSeconds" type="number" min="1" max="600" step="1" value="120" required></div></div><div class="scope-note">${state.snapshot.mode === 'demo' ? `<strong>${say("Simulated demo operation","模拟执行")}</strong><p>${say("No provider will be contacted.","演示中不会调用真实模型。")}</p>` : `<strong>${say("This can start a real provider call.","这会启动一次真实的模型调用。")}</strong><p>${say("Provider permissions and model access must be available. After the call finishes, review the result before accepting the task.","需要有权使用所选模型。调用成功后，还要核对任务结果。")}</p>`}</div><div class="dialog-message" role="status"></div></div><footer class="dialog-footer"><button type="button" class="button quiet" data-close="action-dialog">${say("Cancel","取消")}</button><button type="submit" class="button primary">${icon('play')}${state.snapshot.mode === 'demo' ? say("Simulate dispatch","模拟执行") : say("Dispatch task","确认开始")}</button></footer></form>`);
 }
 function showControl() {
   if (!state.snapshot) return;
@@ -2744,7 +2869,12 @@ document.addEventListener('click',async event=>{
     return;
   }
   const action = target.dataset.action, id = target.dataset.id;
-  if (action === 'preferences') { $('#preferences').showModal(); return; }
+  if (action === 'preferences') {
+    if (state.snapshot) $('#domain-settings').innerHTML = domainSettings(state.snapshot);
+    $('#preferences').showModal();
+    return;
+  }
+  if (action === 'save-domain') { await saveDomain(target); return; }
   if (action === 'guide') { if ($('#preferences').open) $('#preferences').close(); helpPanel(); return; }
   if (action === 'review-attention') { reviewAttention(Number(target.dataset.index)); return; }
   if (action === 'example') { fillExample(); return; }
@@ -2928,6 +3058,11 @@ $('#search').addEventListener('input', event => { state.query = event.target.val
 $('#agent-filter').addEventListener('change', event => { state.agent = event.target.value; loadView(); });
 $('#phase-filter').addEventListener('change', event => { state.phase = event.target.value; loadView(); });
 document.addEventListener('change', event => {
+  if (event.target.id === 'domain-select') {
+    const { domain, domainSource } = state.snapshot.project;
+    $('#domain-save').disabled = domainSource === 'configured' && event.target.value === domain;
+    $('#domain-status').textContent = '';
+  }
   if (event.target.id === 'evidence-state') { state.recordState = event.target.value; loadView(); }
   if (event.target.id === 'task-work-mode') {
     $('#task-work-plan').required = ['parallel','investigate','milestone'].includes(event.target.value);
@@ -3039,7 +3174,7 @@ async function switchLanguage() {
   const url = new URL(location.href);
   url.searchParams.set('lang',say('en','zh'));
   history.replaceState(null, '', url.pathname + url.search + url.hash);
-  views = makeViews();
+  views = makeViews(state.snapshot);
   workflows = makeWorkflows();
   collaborationActions = makeCollaborationActions();
   renderChrome();

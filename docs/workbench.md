@@ -1,4 +1,4 @@
-# Collaboration workbench
+# Throughline Workspace
 
 Use **中 / EN** in the top bar to switch between English and Simplified Chinese. The workbench remembers your selection in this browser when local storage is available. You can switch while viewing the task board or reading the project overview. Original research files, messages and evidence keep their own wording.
 
@@ -19,13 +19,21 @@ The demo is visibly labelled. Its tasks, participants, evidence, and operations 
 After installing the complete bundle, run this from the research workspace:
 
 ```sh
-python3 .agents/skills/codex-research-orchestrator/scripts/research_setup.py \
+python3 .agents/skills/throughline/scripts/throughline.py \
   workbench --project . --open
 ```
 
 The terminal prints a private browser URL. Keep the foreground server running while using the workbench. `--port 0` selects an available port; `--node /path/to/node` selects a Node installation. The standalone skill alone does not include the workbench runtime. A separately managed runtime can run `node src/workbench/server.mjs --project /path/to/project --open` from its own directory.
 
 The server listens on loopback only. The browser URL grants access to that server instance; do not share it or include it in public reports. Opening the application reads the selected project's existing records and databases. It does not create a missing bridge database, start an agent, mark messages as read, or refresh stored memory validity. Explicit actions can create or change bridge state.
+
+## Choose a project type
+
+In a live workspace open **Settings → Project type**. Choose General, Engineering, Writing or Research and select **Save**. This changes the starter tasks and review guidance for new work. Older tasks keep their original type. The demo always uses research.
+
+在实际项目中打开**工作台设置 → 项目类型**，选择通用、工程、写作或科研，再点**保存**。更改只影响新任务。演示项目固定为科研类型。
+
+[Engineering](images/workbench-engineering.png) · [Writing](images/workbench-writing.png) · [Research demo](images/workbench-overview.png)
 
 ## Find your next step
 
@@ -34,7 +42,7 @@ The server listens on loopback only. The browser URL grants access to that serve
 | What are we investigating? | **Overview → Project details** opens the project documents. The header shows a short excerpt. Open the original before acting on a shortened statement. |
 | Is someone waiting for me? | Open **Needs your input**. Review the task before replying, approving a suggestion or retrying a message. Viewing the request changes nothing. |
 | Who owns a task? | Select a status under **Task progress**. **Tasks** can show the matching records as a list or a board. Open a row to see the brief, replies, scope and checks. |
-| Where did a conclusion come from? | Open **Findings**. Select a card for its sources and later revisions, or choose **Lineage** to trace direct dependencies. |
+| Where did a conclusion come from? | Open **Findings** (or **Records** outside research). Select a card for its sources and later revisions, or choose **Lineage** to trace direct dependencies. |
 | What did two people discuss? | In **Team**, select a connection. **Updates** shows the latest messages, changes and checks across the project. |
 
 [Task list](images/workbench-tasks.png) · [Findings](images/workbench-evidence.png) · [Mobile overview](images/workbench-mobile.png)

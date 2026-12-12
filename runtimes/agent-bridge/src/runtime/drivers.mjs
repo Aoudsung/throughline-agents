@@ -124,7 +124,7 @@ export function buildDriverWakeupPrompt({
     lines.push(recoveryDigest.textBlock);
   }
 
-  const stanceLine = stanceWakeupGuidance(task?.metadata?.cognitiveProfile);
+  const stanceLine = stanceWakeupGuidance(task?.metadata?.cognitiveProfile, task?.metadata?.domain);
   if (stanceLine) {
     lines.push(stanceLine);
   }

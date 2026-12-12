@@ -41,9 +41,9 @@ function approvalTerms(value) {
   return terms;
 }
 
-function build(intake, specification, approval) {
+function build(task, intake, specification, approval) {
   return prepareCollaboration({
-    objective: intake.originalPrompt, mode: intake.mode, specification, approval,
+    objective: intake.originalPrompt, mode: intake.mode, domain: task.metadata?.domain, specification, approval,
     authorizedWriteRoots: intake.permissions?.writeRoots,
   });
 }
@@ -84,7 +84,7 @@ function attachFingerprints(planned, approval) {
 }
 
 export function approveCollaborationDraft(task, intake, specification, terms) {
-  const planned = build(intake, specification, terms);
+  const planned = build(task, intake, specification, terms);
   const approval = {
     ...terms,
     planFingerprint: planFingerprint(task, planned.plan),
@@ -94,7 +94,7 @@ export function approveCollaborationDraft(task, intake, specification, terms) {
 }
 
 export function prepareCollaborationDraft(task, intake, specification, approval) {
-  const planned = build(intake, specification);
+  const planned = build(task, intake, specification);
   if (!approval) return planned;
   const needApproval = reason => ({ ...planned, nextAction: { ...planned.nextAction, reason } });
   if (planned.mode !== "teamwork") {
@@ -106,7 +106,7 @@ export function prepareCollaborationDraft(task, intake, specification, approval)
   if (approval.comparisonProtocolFingerprint !== collaborationFingerprint(planned.plan.collaboration.comparisonProtocol ?? null)) {
     return needApproval("comparison_changed");
   }
-  const candidate = build(intake, specification, approvalTerms(approval));
+  const candidate = build(task, intake, specification, approvalTerms(approval));
   if (planFingerprint(task, candidate.plan) !== approval.planFingerprint) return needApproval("plan_changed");
   return attachFingerprints(candidate, approval);
 }

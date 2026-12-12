@@ -3,7 +3,7 @@ name: swarm
 description: Combine independently useful findings or deliverables into one verified result. Use for explicit Swarm requests or genuinely parallel questions with distinct sources, tests or ownership.
 license: MIT
 metadata:
-  version: "1.7.0"
+  version: "1.8.0"
 ---
 
 # Swarm

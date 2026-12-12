@@ -3,6 +3,11 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { CONSUMPTION_GRACE_MS, PROCESSING_LEASE_MS, deliveryState } from "../core/wakeup-policy.mjs";
 
+// A missing domain represents a legacy project or a previously recorded task.
+export function usesResearchDiscipline(domain) {
+  return !["general", "engineering", "writing"].includes(domain);
+}
+
 // Existing databases can contain both host aliases (such as /tmp) and physical paths.
 export function taskInWorkspace(cwd, workspace) {
   if (!cwd) return false;
@@ -495,8 +500,9 @@ export function resolveCognitiveProfile(target) {
 /**
  * Compact one-line behavioral reminder injected into wakeup prompts when a task binds a cognitiveProfile.
  * @param {object | null | undefined} profile
+ * @param {string | null} [domain] Project domain recorded at intake.
  */
-export function stanceWakeupGuidance(profile) {
+export function stanceWakeupGuidance(profile, domain = null) {
   if (!profile || typeof profile !== "object") return null;
   const tags = [
     profile.stance ? `stance=${profile.stance}` : null,
@@ -509,8 +515,9 @@ export function stanceWakeupGuidance(profile) {
 
   let rule = "";
   if (profile.stance === "zero_drift_executor") {
-    rule =
-      "Fix routine engineering errors within writeRoots; NEVER make silent assumptions on scientific semantics—call bridge_handback(reasonCode='scientific_ambiguity') on semantic ambiguity.";
+    rule = usesResearchDiscipline(domain)
+      ? "Fix routine engineering errors within writeRoots; NEVER make silent assumptions on scientific semantics—call bridge_handback(reasonCode='scientific_ambiguity') on semantic ambiguity."
+      : "Resolve routine issues within writeRoots. Preserve the agreed requirements and call bridge_handback(reasonCode='out_of_mandate') if a decision exceeds your assignment.";
   } else if (profile.stance === "deductive_auditor") {
     rule =
       "Enforce strict burden of proof; hunt <5% boundary degeneracies, hidden leaks, and silent object substitution.";

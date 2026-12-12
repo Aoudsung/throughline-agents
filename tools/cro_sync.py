@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manually publish a single local build to registered research workspaces.
+"""Manually publish one Throughline build to registered workspaces.
 
 Only managed program files are synchronized. No target code is imported, no
 project databases, service processes, MCP settings or research documents are
@@ -34,6 +34,14 @@ RUNTIME = Path(".research-orchestrator/runtime/agent-bridge")
 SKILLS = Path(".agents/skills")
 MAIN = "codex-research-orchestrator"
 MODES = ("boost", "swarm", "teamwork")
+THROUGHLINE = (
+    "throughline",
+    "throughline-general",
+    "throughline-research",
+    "throughline-engineering",
+    "throughline-writing",
+)
+SUITE = (MAIN, *MODES, *THROUGHLINE)
 RECEIPT = Path(".research-orchestrator/install.json")
 RELEASE = "release-manifest.json"
 BASELINES = Path(".research-orchestrator/baselines")
@@ -47,6 +55,7 @@ LOCAL_FILE = re.compile(
     re.IGNORECASE,
 )
 PUBLIC_DOCS = {
+    "throughline",
     "collaboration-modes",
     "design",
     "getting-started",
@@ -227,7 +236,7 @@ def stage_bundle(stage):
         "plugin.json",
     ):
         shutil.copy2(safe(ROOT / name), bundle / name)
-    for folder in [BRIDGE, *(Path("skills") / n for n in (MAIN, *MODES))]:
+    for folder in [BRIDGE, *(Path("skills") / n for n in SUITE)]:
         for rel in files(ROOT / folder):
             if folder == BRIDGE and rel.parts[0] not in {
                 "src",
@@ -389,7 +398,14 @@ def build_targets(config, stage, notices, first=False):
                 library / "dist" / (name + ".skill"),
                 data(portable / "dist" / (name + ".skill")),
             )
-    archive = pack({"research-orchestrator/" + str(rel): data(bundle / rel) for rel in files(bundle)})
+        for name in (*THROUGHLINE, *MODES):
+            target = HOME / ".codex/skills" / name
+            # Keep existing shared mounts. Do not adopt a separately managed skill.
+            if target.is_symlink() and target.resolve() == (ROOT / "skills" / name).resolve():
+                continue
+            for rel in files(bundle / "skills" / name):
+                add("Throughline 全局技能", target / rel, data(bundle / "skills" / name / rel))
+    archive = pack({"throughline-agents/" + str(rel): data(bundle / rel) for rel in files(bundle)})
     for name in config["archives"]:
         dest = Path(name).expanduser()
         fail(dest.suffix != ".zip", f"安装包必须是 ZIP {dest}")
@@ -403,8 +419,7 @@ def build_targets(config, stage, notices, first=False):
         if not (project / RECEIPT).exists():
             fail(not first or not spec.get("install_missing"), f"项目安装记录缺失 {project}")
             fail(
-                any((project / SKILLS / name).exists() for name in (MAIN, *MODES))
-                or (project / RUNTIME).exists(),
+                any((project / SKILLS / name).exists() for name in SUITE) or (project / RUNTIME).exists(),
                 f"缺少安装记录，保留原有未托管文件 {project}",
             )
         for rel, payload in project_entries(project, clean, spec.get("static_only", False), notices).items():
@@ -421,9 +436,13 @@ def code_root(key):
         # Never retire local runtime state, including the live data directory.
         if is_bridge and path.relative_to(root).parts[0] in {"src", "test", "scripts", "examples", "docs"}:
             return root
-        if root.parent.parts[-2:] == SKILLS.parts and root.name in (MAIN, *MODES):
+        if root.parent.parts[-2:] == SKILLS.parts and root.name in SUITE:
             return root
-        if root.parent == Path(".codex/skills") and root.name in {"codex_" + m for m in MODES}:
+        if root.parent == Path(".codex/skills") and root.name in (
+            *THROUGHLINE,
+            *MODES,
+            *("codex_" + m for m in MODES),
+        ):
             return root
     return None
 

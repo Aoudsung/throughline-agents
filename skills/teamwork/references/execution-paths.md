@@ -4,6 +4,8 @@ Choose the path from the requested deliverable. A delegated project coordinator 
 
 | Path (`specification.route`) | Organize the work | Evidence at acceptance |
 |---|---|---|
+| Engineering (`engineering`) | Trace the requested change from a user action to affected callers and stored data. Separate behavioral replay from integration checks. | A working change, reproducible tests, compatibility limits and a recovery plan for state changes. |
+| Writing (`writing`) | Agree on audience, voice and sources. Draft a complete piece, then check it for readability and factual fidelity. | A deliverable in the requested format, precise source checks and a separate list of unresolved factual questions. |
 | Research (`research`) | The Lead checks the plan at approval. Assign one test of a competing prediction per milestone, reusing a Boost challenge on that same deliverable when present. | Matched observations, explicit scope and limits, which action the evidence changes, independent final audit and Lead acceptance. |
 | General (`general`) | Map requirements to versioned milestones. Check architecture or interfaces early when they couple tracks. Assign parallel owners only over independent scopes. Separate final verification from authorship and assign one runner for shared expensive checks. | Matched requirements, live integration or real artifact checks, known failures with affected scope, and independent audit of the current versions. |
 | Light engineering (`light_engineering`) | Use a short owner → independent check → acceptance chain for a small, well-understood change explicitly requested as Teamwork. Add a milestone only for a real dependency. | Reproduce the original case and verify the actual entry point and relevant integrations. |

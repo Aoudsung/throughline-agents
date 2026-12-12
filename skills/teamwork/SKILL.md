@@ -3,7 +3,7 @@ name: teamwork
 description: Carry a user-authorized goal through dependent milestones, changing evidence, handoffs and independent final acceptance. Use for explicit Teamwork requests or projects that require sustained ownership across stages.
 license: MIT
 metadata:
-  version: "1.7.0"
+  version: "1.8.0"
 ---
 
 # Teamwork

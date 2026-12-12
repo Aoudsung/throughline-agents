@@ -3,7 +3,7 @@ name: boost
 description: Improve one important result through a concrete alternative, an independent check and a targeted revision. Use for an explicit Boost request, a contested explanation, a difficult fix, or a draft with a consequential weakness.
 license: MIT
 metadata:
-  version: "1.7.0"
+  version: "1.8.0"
 ---
 
 # Boost

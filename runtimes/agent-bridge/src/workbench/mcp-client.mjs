@@ -16,7 +16,7 @@ export function callBridgeTool({ project, dbPath, provider = 'codex', caller = '
   }
   const script = fileURLToPath(new URL(`../servers/${PROVIDERS[provider]}-mcp.mjs`, import.meta.url));
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [script], { cwd: project, env: { ...process.env, AGENT_BRIDGE_DB: dbPath,
+    const child = spawn(process.execPath, [script], { cwd: project, env: { ...process.env, AGENT_BRIDGE_DB: dbPath, AGENT_BRIDGE_PROJECT: project,
       MCP_CALLER_AGENT: caller, MCP_ONE_SHOT_WORKER: '1',
       ...(tool === 'bridge_answer_task_decision' && { BRIDGE_TOOL_PROFILE: 'full' }),
       ...(tool === 'pi_exec' && { BRIDGE_TOOL_PROFILE: 'lead' }),
@@ -54,6 +54,6 @@ export function callBridgeTool({ project, dbPath, provider = 'codex', caller = '
       }
     });
     child.stdin.on('error', error => finish(fail('PROVIDER_PROTOCOL_ERROR', error.message, 502)));
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'research-workbench', version: '1' } } }) + '\n');
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'throughline-workspace', version: '1' } } }) + '\n');
   });
 }

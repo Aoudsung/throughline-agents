@@ -33,7 +33,7 @@ LEGACY_LEDGER_RE = re.compile(r"\b(?:research-log\.md|open-questions\.md)\b")
 MEMORY_CLI_USAGE_RE = re.compile(r"python3\s+\S*research_memory\.py\b")
 
 SECRET_OR_LEDGER_GIT_RE = re.compile(
-    r"^(?:.*/)?(?:\.(?:research-memory|agent-bridge|pi|research-orchestrator|ssh|aws)/"
+    r"^(?:.*/)?(?:\.(?:research-memory|agent-bridge|pi|research-orchestrator|throughline|ssh|aws)/"
     r"|\.env(?:\..*)?$|.*ssh_document.*|.*\.(?:pem|key|p12|pfx|sqlite3?(?:-wal|-shm|-journal)?)$"
     r"|(?:auth|credentials|secrets)\.json$|pi-session-.*\.html$|id_(?:rsa|ed25519)(?:\.pub)?$)",
     re.IGNORECASE,
@@ -657,7 +657,8 @@ def _check_bridge_tasks(project: Path, findings: list[dict], checked: list[str])
                     )
                 )
 
-            if task_kind in {"experiment", "ablation", "verification", "benchmark"}:
+            if (meta.get("domain") not in ("general", "engineering", "writing")
+                    and task_kind in {"experiment", "ablation", "verification", "benchmark"}):
                 claims = meta.get("claimIds") or (meta.get("experimentSpec") or {}).get("claimIds") or []
                 inline = re.findall(r"\bC\d+\b", str(rec.get("prompt") or ""))
                 if not claims and not inline:

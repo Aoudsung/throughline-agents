@@ -9,6 +9,7 @@ import { SqliteStore } from "../store/sqlite-store.mjs";
 import { executeTaskWakeupDriver } from "../runtime/drivers.mjs";
 import { WatchdogService, isProcessAlive } from "../runtime/watchdog-service.mjs";
 import { ensureResidentWakeupDaemon } from "./wakeup-daemon.mjs";
+import { readProjectDomain } from "./project-domain.mjs";
 import {
   buildCollaborationRecoveryDigest,
   loadCollaboratorPolicy,
@@ -40,9 +41,12 @@ export function resolveBridgeDbPath() {
 export class BridgeDatabase {
   /**
    * @param {string} [dbPath]
+   * @param {{projectRoot?: string}} [options] Selected workspace for project defaults with a separate shared database.
    */
-  constructor(dbPath = resolveBridgeDbPath()) {
+  constructor(dbPath = resolveBridgeDbPath(), { projectRoot } = {}) {
     this.dbPath = dbPath === ":memory:" ? ":memory:" : path.resolve(dbPath);
+    this.clientWorkspace = projectRoot && path.resolve(projectRoot);
+    const domainRoot = this.resolveProjectRoot(this.clientWorkspace || process.env.AGENT_BRIDGE_PROJECT);
     this.store = new SqliteStore(this.dbPath);
     this.db = this.store.db;
 
@@ -62,6 +66,7 @@ export class BridgeDatabase {
         process.env.BRIDGE_WAKEUP_TURN === "1" ||
         process.env.BRIDGE_DISABLE_CLI_WAKEUP === "1",
       defaultCwd: () => process.cwd(),
+      projectDomainProvider: (workspace = domainRoot) => readProjectDomain(workspace),
       isPidAlive: isProcessAlive,
       collaboratorPolicyProvider: () => this.getCollaboratorPolicy(),
       collaborationRecoveryProvider: (eng) =>
@@ -97,6 +102,7 @@ export class BridgeDatabase {
   // ===========================================================================
 
   getClientWorkspace() {
+    if (this.clientWorkspace) return this.clientWorkspace;
     const localProject = path.basename(path.dirname(this.dbPath)) === ".agent-bridge"
       ? path.dirname(path.dirname(this.dbPath)) : process.cwd();
     return path.resolve(process.env.AGENT_BRIDGE_PROJECT || process.env.RESEARCH_MEMORY_PROJECT || localProject);
@@ -489,8 +495,8 @@ export class BridgeDatabase {
   // Tasks, Leases, Patches & Validations
   // ===========================================================================
 
-  createTask(args) {
-    return this.engine.createTask(args);
+  createTask(args, clientWorkspace) {
+    return this.engine.createTask(args, clientWorkspace);
   }
 
   getTaskById(id) {

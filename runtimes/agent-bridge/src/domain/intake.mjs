@@ -115,7 +115,7 @@ export function validateRoutingNote(metadata = {}, context = {}) {
   if (charCount > MAX_ROUTING_NOTE_CHARS || wordCount > MAX_ROUTING_NOTE_WORDS) {
     throw new BridgeUserError(
       REASONS.PARAPHRASE_GUARD_VIOLATION,
-      `Anti-paraphrase guard rejected routingNote (${wordCount} words, ${charCount} chars): routing notes must be <= ${MAX_ROUTING_NOTE_WORDS} words and <= ${MAX_ROUTING_NOTE_CHARS} chars so scientific hypotheses are never lossily paraphrased.`,
+      `Anti-paraphrase guard rejected routingNote (${wordCount} words, ${charCount} chars): routing notes must be <= ${MAX_ROUTING_NOTE_WORDS} words and <= ${MAX_ROUTING_NOTE_CHARS} chars. Keep original details in linked source records.`,
       { wordCount, charCount }
     );
   }
@@ -299,7 +299,7 @@ export function validateModelRoleAndChannel({
   ) {
     throw new BridgeUserError(
       REASONS.UNSUPPORTED_MODEL_PROVIDER,
-      "Claude / claude-code participant is disabled by active research policy.",
+      "Claude / claude-code participant is disabled by active project policy.",
       { assignedTo, requiredModel, provider: rawProvider }
     );
   }

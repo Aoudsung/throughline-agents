@@ -6,6 +6,7 @@ dist/
 .agent-bridge/
 node_modules/
 .research-orchestrator/
+.throughline/
 .pi/
 pi-session-*.html
 

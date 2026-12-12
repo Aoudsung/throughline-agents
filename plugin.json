@@ -1,12 +1,12 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "codex-research-orchestrator",
-  "version": "1.7.0",
-  "description": "Coordinate research with Boost challenge-and-repair, Swarm tracks, Teamwork milestones, and a local collaboration workbench.",
+  "name": "throughline-agents",
+  "version": "1.8.0",
+  "description": "Throughline coordinates long-running work across agents and sessions, from research and engineering to writing and project decisions.",
   "author": {
     "name": "Aoudsung"
   },
-  "repository": "https://github.com/Aoudsung/codex-research-orchestrator",
+  "repository": "https://github.com/Aoudsung/throughline-agents",
   "license": "MIT",
   "keywords": [
     "codex",
@@ -15,21 +15,25 @@
     "mcp",
     "research",
     "agent-skills",
-    "multi-agent"
+    "multi-agent",
+    "throughline",
+    "collaboration",
+    "engineering",
+    "writing"
   ],
   "extensions": {
     "com.openai": {
       "interface": {
-        "displayName": "Codex Research Orchestrator",
-        "shortDescription": "Research collaboration with a visual local workbench",
-        "longDescription": "Run Boost investigations, parallel Swarm tracks, or dependent Teamwork milestones within the user's scope. Coordinate evidence, revisions, and results among authorized collaborators using persistent project records and an optional MCP runtime.",
+        "displayName": "Throughline · 主线",
+        "shortDescription": "Keep one goal in view across agents and sessions",
+        "longDescription": "Coordinate assignments, decisions and evidence in Throughline Workspace. Choose a domain for the project and combine Boost, Swarm or Teamwork with the tools available to your team.",
         "developerName": "Aoudsung",
         "category": "Productivity",
         "defaultPrompt": [
-          "Use $codex-research-orchestrator to start or continue my research within the recorded scope and resource limits.",
-          "Use $boost to challenge and verify the proposed fix.",
-          "Use $swarm to investigate the independent parts of this question and integrate the evidence.",
-          "Use $teamwork to deliver this project through its milestones and final audit."
+          "Use $throughline to pick up this project and finish the next useful deliverable.",
+          "Use $throughline-engineering to reproduce and fix this problem.",
+          "Use $throughline-writing to review this draft for its intended readers.",
+          "Use $throughline-research to test the strongest competing explanation."
         ]
       }
     }

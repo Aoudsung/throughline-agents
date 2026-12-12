@@ -1,0 +1,4 @@
+interface:
+  display_name: "Throughline Engineering"
+  short_description: "Trace a software change and verify the user path"
+  default_prompt: "Use $throughline-engineering to reproduce this defect, fix it and verify the original user path."

@@ -671,7 +671,7 @@ export function registerCompoundBridgeTools(
               ...(effortRouting && { effortRouting }),
               ...(isBlindWorkload ? { isolationProfile: dispatchPlan?.isolationProfile || "blind", taskKind: "blind_review" } : {}),
             },
-          });
+          }, clientWorkspace);
         const testRunnerModule =
           process.env.AGENT_BRIDGE_ALLOW_TEST_RUNNER === "1"
             ? process.env.BRIDGE_TEST_PI_RUNNER_MODULE || null
@@ -755,7 +755,7 @@ export function registerCompoundBridgeTools(
             ...(effortRouting && { effortRouting }),
             ...(blind ? { isolationProfile: dispatchPlan?.isolationProfile || "blind", taskKind: "blind_review" } : {}),
           },
-        });
+        }, clientWorkspace);
 
       if (!binary) {
         return bridgeDb.engine.recordDispatchFailure(taskRecord.id, {
@@ -1269,7 +1269,7 @@ export function registerCompoundBridgeTools(
   // =========================================================================
   registerCollaborationTools((definition, handler) => {
     addTool({ ...definition, annotations: MUTATING_ANNOTATIONS }, handler);
-  }, bridgeDb, actor, { open: createBridgeTask });
+  }, bridgeDb, actor, { open: createBridgeTask, clientWorkspace });
 
   // =========================================================================
   // 5. bridge_status (read-only overview, sessions, warm pool, watchdog, policy)

@@ -11,7 +11,12 @@ function boostRoute(objective) {
   if (/\b(?:improve|refine|rewrite|strengthen|polish|redesign)\b|改进|优化|完善|改写|打磨|提升|润色/iu.test(objective)) return "improvement";
   return "investigation";
 }
-const teamworkRoutes = new Set(["general", "research", "light_engineering", "document_review", "informal_math", "team_math", "lean4"]);
+const teamworkRoutes = new Set(["general", "research", "engineering", "writing", "light_engineering", "document_review", "informal_math", "team_math", "lean4"]);
+// Defaults only apply after Teamwork is chosen and the objective has no specialist route.
+const domainRoutes = new Map([
+  ["general", "general"], ["engineering", "engineering"],
+  ["writing", "writing"], ["research", "research"],
+]);
 const namePattern = /^[a-z][a-z0-9-]{0,47}$/;
 const namedMode = /^\s*(?:please\s+)?(?:use|start|run|launch|采用|启用|使用|启动)\s*(?:codex_)?(boost|swarm|teamwork)(?=\s|$|[,，、:：;；。.!])/i;
 const commandPrefix = /^\s*(?:\[\/((?:codex_)?(?:boost|swarm|teamwork))\]\\?\(slashCommand;\1\\?\)|[/$]((?:codex_)?(?:boost|swarm|teamwork)))(?=\s|$|[:：])\s*[:：]?\s*/i;
@@ -134,6 +139,8 @@ export function parseCollaborationIntent(originalPrompt, mode = "auto") {
 }
 
 const teamworkChecks = {
+  engineering: "Exercise the integrated change through the actual user entry point. Check the old failure case, compatibility, and recovery where state changes. Identify untested environments.",
+  writing: "Review the complete draft as the intended reader. Check its purpose, factual support, voice and delivery format. Distinguish editorial suggestions from errors that change meaning.",
   research: "Reconstruct the decision from the original question, predeclared predictions, matched controls and current observations. Identify scope limits and any result that reverses the action. Flag missing or invalid measurements explicitly.",
   general: "Independently reproduce the checks that control delivery. Trace material claims to primary evidence, look for counterexamples and conflicting handoffs, and verify the integrated deliverable through its intended entry point.",
   light_engineering: "Perform a focused review of the diff and replay the relevant user-facing check. Check compatibility and failure cases inside the approved scope. Record commands, outputs, and exit status.",
@@ -144,6 +151,14 @@ const teamworkChecks = {
 };
 
 const milestoneChecks = {
+  engineering: [
+    ["behavior", "Replay the user's acceptance case and a relevant failure case against this revision. Record the inputs, outputs and versions."],
+    ["integration", "Check affected callers, data formats and compatibility with existing state. Verify recovery for irreversible changes using a disposable copy."],
+  ],
+  writing: [
+    ["reader", "Read the current text as its intended audience. Identify an ambiguous passage, unsupported inference or missing next step and propose a specific edit."],
+    ["accuracy", "Check consequential claims, figures, dates, quotations and commitments against permitted sources. Flag material changes to the author's meaning."],
+  ],
   research: [
     ["discriminate", "Write a competing prediction before inspecting the author's explanation. Replay the decisive observation under the same controls. State what changes, what is ruled out and what remains undecidable. A missing prerequisite requires a counterexample or a hold, never a pass."],
   ],
@@ -173,7 +188,7 @@ const milestoneChecks = {
   ],
 };
 
-function teamworkRoute(intent, authored) {
+function teamworkRoute(intent, authored, domain) {
   const leanMention = /\bLean\s*4\b/i.test(intent.objective);
   const leanDemand = /(?:\b(?:formalize|formalise|mechanize|mechanise|implement|prove|verify)\b[^.!?。！？]{0,95}\b(?:in|using|with)\s+Lean\s*4\b|用\s*Lean\s*4[^。！？]{0,28}(?:形式化|形式证明|核验|实现)|Lean\s*4\s*(?:formalization|implementation|形式化|内核验证))/iu.test(intent.objective);
   const proofDemand = /(?:\b(?:prove|disprove|derive|construct a proof|write a proof|formal proof)\b|(?:证明|证伪|推导)(?:该|此|这个|定理|引理|命题|猜想|公式)|构造.{0,10}证明)/iu.test(intent.objective);
@@ -181,7 +196,7 @@ function teamworkRoute(intent, authored) {
   const lightEngineeringDemand = /(?:\b(?:small|minor|targeted|lightweight)\s+(?:fix|patch|change|implementation)\b|(?:轻量|小范围|局部)(?:实现|修复|改动))/iu.test(intent.objective);
   const baseline = leanDemand ? "lean4" : documentDemand ? "document_review"
     : proofDemand ? (intent.requestedStrategy.teamSize === "large" ? "team_math" : "informal_math")
-    : lightEngineeringDemand ? "light_engineering" : "general";
+    : lightEngineeringDemand ? "light_engineering" : domainRoutes.get(domain) ?? "general";
   if (leanDemand && authored && authored !== "lean4") throw new Error("The original objective requires Lean 4 formalization");
   const selected = authored ?? baseline;
   if (!teamworkRoutes.has(selected)) throw new Error(`Unknown teamwork route: ${selected}`);
@@ -310,7 +325,8 @@ function planningBrief(intent, route) {
   };
 }
 
-export function prepareCollaboration({ objective, mode = "auto", specification = null, approval = null, authorizedWriteRoots = [] } = {}) {
+export function prepareCollaboration({ objective, mode = "auto", domain = null, specification = null, approval = null, authorizedWriteRoots = [] } = {}) {
+  if (domain != null && !domainRoutes.has(domain)) throw new Error("Unknown Throughline project domain");
   const intent = parseCollaborationIntent(objective, mode);
   if (specification !== null) object(specification, "specification");
   const spec = specification ?? {};
@@ -333,9 +349,10 @@ export function prepareCollaboration({ objective, mode = "auto", specification =
     : intent.mode;
   if (!modes.has(selected) || (spec.mode && spec.mode !== selected)) throw new Error("The authored plan conflicts with the requested collaboration mode");
   const route = selected === "boost" ? spec.route ?? boostRoute(intent.objective)
-    : selected === "teamwork" ? teamworkRoute(intent, spec.route) : null;
+    : selected === "teamwork" ? teamworkRoute(intent, spec.route, domain) : null;
   if (selected === "boost" && !boostRoutes.has(route)) throw new Error(`Unknown Boost route: ${route}`);
   const instructions = planningBrief({ ...intent, mode: selected }, route);
+  if (domain != null) instructions.domain = domain;
   if (selected === "auto" || (selected === "swarm" && spec.tracks === undefined) ||
       (selected === "teamwork" && spec.milestones === undefined)) {
     return { state: "needs_plan", mode: selected, route, planningBrief: instructions, nextAction: { action: "author_plan" } };
@@ -449,7 +466,7 @@ export function prepareCollaboration({ objective, mode = "auto", specification =
         ? parallel(entry.tracks, entry.id, deps, entry)
         : substantive(entry, { stepId: `milestone-${entry.id}`, ...(entry.serialGroup && { memberId: `writer-${entry.serialGroup}` }),
           kind: "milestone", dependsOn: deps, boost: entry.mode === "boost",
-          boostRoute: entry.writeRoots.length ? "coding" : "investigation" });
+          boostRoute: route === "writing" ? "improvement" : entry.writeRoots.length ? "coding" : "investigation" });
       // A fresh Boost challenge of this exact deliverable already supplies its independent check.
       const reviewed = route === "research" && boostPairs.some(pair => pair.reviewStepId === end);
       const exitStepIds = reviewed ? [end] : milestoneChecks[route].map(([kind, instruction]) => {
@@ -499,6 +516,7 @@ export function prepareCollaboration({ objective, mode = "auto", specification =
   if (!Number.isInteger(maxParallel) || maxParallel < 1) throw new Error("maxParallel must be a positive integer");
   const collaboration = {
     schemaVersion: 1, mode: selected, route, originalPrompt: intent.originalPrompt, objective: intent.objective,
+    ...(domain != null && { domain }),
     brief: { objective: intent.objective, constraints, ...(approval && { ...approval }) },
     requestedStrategy: { ...intent.requestedStrategy, maxParallel, ...(requireChecks && { requireChecks: true }) }, milestones,
     ...(comparisonProtocol && { comparisonProtocol }),

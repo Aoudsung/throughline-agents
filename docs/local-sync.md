@@ -1,4 +1,4 @@
-# 手动同步多项目协作环境
+# 手动同步 Throughline 多项目协作环境
 
 已配置的电脑上，在任意目录运行一次即可更新。
 
@@ -21,12 +21,14 @@ cro-sync
 
 ## 登记范围
 
+旧配置里的仓库目录、安装包文件名和 `cro-sync` 命令继续可用。请勿为改名移动现有数据库或覆盖 `.throughline/domain.json`。
+
 本机清单为 `~/.config/cro-sync/targets.json`。只填写用户目录内的真实路径。新项目先安装同一来源的框架，再将路径加入 `projects`。移除登记会保留该项目的安装。移走的项目、单独删除的安装记录或指向其他位置的链接会阻止发布，便于先确认项目去向。冻结快照、临时试用目录和备份无需登记。
 
 ```json
 {
   "portable": "~/Documents/codex-collaboration-skills",
-  "archives": ["~/Documents/codex-research-orchestrator/dist/codex-research-orchestrator.zip"],
+  "archives": ["~/Documents/throughline-agents/dist/throughline-agents.zip"],
   "projects": [
     {"path": "~/Documents/my-research"},
     {"path": "~/Documents/static-project", "static_only": true}
@@ -51,7 +53,7 @@ cro-sync
 ```json
 {
   "projects_only": true,
-  "archives": ["~/Documents/codex-research-orchestrator/dist/codex-research-orchestrator.zip"],
+  "archives": ["~/Documents/throughline-agents/dist/throughline-agents.zip"],
   "projects": [{"path": "~/Documents/my-research"}]
 }
 ```

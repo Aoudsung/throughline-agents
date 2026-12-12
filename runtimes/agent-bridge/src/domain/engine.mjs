@@ -19,6 +19,7 @@ import {
   isBlindIsolated,
   resolveCognitiveProfile,
   sha256Hex,
+  usesResearchDiscipline,
   verifyModelMatch,
 } from "./model.mjs";
 import {
@@ -60,7 +61,7 @@ const ATTENTION_PRIORITY = {
 };
 
 /**
- * Pure zero-I/O Domain Engine for multi-agent research orchestration.
+ * Pure zero-I/O Domain Engine for multi-agent orchestration.
  * Operates exclusively against a synchronous transactional Repository contract (`MemoryRepositories` or `SqliteStore`)
  * and emits side effects declaratively into the durable `Effects` table + `afterCommit` listeners.
  */
@@ -71,6 +72,7 @@ export class BridgeEngine {
    * @param {() => Date} [options.clock]
    * @param {() => boolean} [options.isWakeupGuarded]
    * @param {() => string} [options.defaultCwd]
+   * @param {(workspace?: string) => string | null} [options.projectDomainProvider]
    * @param {(pid: number) => boolean} [options.isPidAlive]
    * @param {() => object | null} [options.collaboratorPolicyProvider]
    * @param {(engine: BridgeEngine) => object | null} [options.collaborationRecoveryProvider]
@@ -80,6 +82,7 @@ export class BridgeEngine {
     clock = () => new Date(),
     isWakeupGuarded = () => false,
     defaultCwd = () => "",
+    projectDomainProvider = () => null,
     isPidAlive = () => true,
     collaboratorPolicyProvider = () => null,
     collaborationRecoveryProvider = () => null,
@@ -91,6 +94,7 @@ export class BridgeEngine {
     this.clock = clock;
     this.isWakeupGuarded = isWakeupGuarded;
     this.defaultCwd = defaultCwd;
+    this.projectDomainProvider = projectDomainProvider;
     this.isPidAlive = isPidAlive;
     this.collaboratorPolicyProvider = collaboratorPolicyProvider;
     this.collaborationRecoveryProvider = collaborationRecoveryProvider;
@@ -452,7 +456,7 @@ export class BridgeEngine {
     protocolVersion = null,
     planId = null,
     workMode, workPlan, actorAgent, actorSessionId, supervisedWrites,
-  }) {
+  }, clientWorkspace) {
     return this.repos.atomic(() => {
       if (metadata?.writeExecution !== undefined) throw new Error("Write attempts are executor-managed");
       if (metadata?.workRun !== undefined || metadata?.workRunBinding !== undefined) {
@@ -680,6 +684,11 @@ export class BridgeEngine {
             }
           : {}),
       };
+      // Snapshot the host-selected profile once per new task. Caller metadata
+      // and a child task's working directory cannot relax project safeguards.
+      const domain = this.projectDomainProvider(clientWorkspace);
+      if (domain == null) delete mergedMetadata.domain;
+      else mergedMetadata.domain = domain;
       const cognitiveProfile = resolveCognitiveProfile({
         assignedTo,
         requiredModel: reqModel,
@@ -745,13 +754,17 @@ export class BridgeEngine {
         existingTasks: this.repos.listTasks({ writersOnly: true, limit: Number.MAX_SAFE_INTEGER }),
         strict: Boolean(policyFlags.strictWriteLocks || mergedMetadata.strictWriteLocks),
       });
+      const researchDefaults = usesResearchDiscipline(domain);
       validateResearchTaskDiscipline({
         prompt,
         contract,
         metadata: mergedMetadata,
         role: mergedMetadata.role,
         taskKind: mergedMetadata.taskKind,
-        policyFlags,
+        policyFlags: {
+          requireClaimBinding: policyFlags.requireClaimBinding ?? researchDefaults,
+          forbidSyntheticFallbacks: policyFlags.forbidSyntheticFallbacks ?? researchDefaults,
+        },
       });
 
       const initialPhase = "ready";

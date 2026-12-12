@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { resolveCognitiveProfile } from './model.mjs';
+import { resolveCognitiveProfile, usesResearchDiscipline } from './model.mjs';
 import { submitBoundWorkRunReceipt } from './work-run.mjs';
 
 const peers = new Set(['codex', 'antigravity', 'claude-code']);
@@ -221,7 +221,8 @@ export function submitTaskReceipt(engine, args) {
     if (w.status === 'delivered' && (w.owner.agent !== w.contract.acceptor || sessions)) {
       engine.sendMessage({ allowSelfSend: Boolean(sessions), taskId: task.id, fromAgent: w.owner.agent, toAgent: w.contract.acceptor,
         subject: 'Task delivery ready for acceptance',
-        content: `${w.summary}\nRead the current task overview and assess deliveryCriteria. Accept delivery receipt ${args.receiptId} using bridge_accept_task_delivery with evidence references. Scientific success is recorded separately.`,
+        content: `${w.summary}\nRead the current task overview and assess deliveryCriteria. Accept delivery receipt ${args.receiptId} using bridge_accept_task_delivery with evidence references.` +
+          (usesResearchDiscipline(task.metadata.domain) ? ' Scientific success is recorded separately.' : ''),
         metadata: { ...(sessions ? { workflowNotification: sessions } : {}), protocolVersion: 2, artifactKind: 'workflow_delivery', deliveryReceiptId: args.receiptId, humanNotification: false } });
     }
     if (w.status === 'cancelled') engine.revokeTaskLease(task.id);
