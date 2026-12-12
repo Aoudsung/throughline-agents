@@ -2,19 +2,35 @@
 
 **English** · [简体中文](README.zh-CN.md)　|　[Try the demo](#try-the-demo) · [Install](#start-a-project) · [Update](#update-an-existing-project) · [Changelog](CHANGELOG.md)
 
-**Many agents. One shared purpose.**
+**Find a scientific question worth pursuing and a first experiment that can change your mind.**
 
-Throughline is an open-source framework for coordinating AI agents across sessions. Keep the goal, the latest work and the reasons behind each decision together, so a new contributor can pick up where the last one stopped.
+Throughline is an open-source framework for multi-agent research. Start with a field, an unexpected observation or a paper you think leaves room for improvement. Agents investigate prior work, examine anomalies and derive competing explanations independently. The team develops the strongest direction into a proposal that explains what could advance the field, why it matters and how to test it.
 
-Use it to ship a fix, edit a draft, investigate a result or compare options. Codex is the primary host. You can connect Claude Code and Antigravity through the optional Bridge.
+```text
+$throughline Our model only improves on long sequences. We think it has
+better memory, but it also saw more long examples during training.
+Use our papers and logs to find a promising research direction.
+Run any small checks you can and recommend one decisive experiment.
+```
 
-[![Throughline Workspace showing three suggested first steps for a software project](docs/images/workbench-engineering.png)](docs/workbench.md)
+[![Throughline research workspace showing a question, a sample proposal and its supporting work](docs/images/workbench-overview.png)](docs/workbench.md)
 
-**Already using Codex Research Orchestrator?** [Upgrade in place](docs/throughline.md#upgrading-from-codex-research-orchestrator). Your existing research records, skill commands and project updater still work.
+## What if someone has already done it?
+
+Suppose a team finds a paper showing that more long examples improve performance. That result suggests a stronger control and a new question. **With the same examples and training budget, does their order change how well a model uses distant information?**
+
+| Line of inquiry | How it changes the proposal |
+|---|---|
+| Closest paper and implementation | Check whether the authors varied the order or just the amount of training data. If they tested both, identify the assumptions behind their result. |
+| Training logs and failure cases | Match checkpoints by exposure to long examples. If the gain disappears, investigate the sampling schedule itself. |
+| Competing explanations | A pure exposure account predicts no effect of order at matched exposure. A memory account predicts a larger effect on tasks that require distant context. |
+| First experiment | Change the order while holding the examples, compute and evaluation fixed. Include tasks that require only recent inputs to check whether the effect is specific to long-range dependencies. |
+
+This is a hypothetical example. An order effect alone would still leave other training effects to investigate. **A prior success establishes what has been achieved. Its assumptions suggest where to push further.** [Read the discovery guide](skills/throughline/references/discovery.md)
 
 ## Try the demo
 
-You need **Python 3.11+** and **Node.js 24+**. The demo runs locally with sample data. It needs no provider account and makes no model calls.
+With **Python 3.11+** and **Node.js 24+**, explore a fictional estuary monitoring project locally. No model account is needed.
 
 ```sh
 git clone --depth 1 https://github.com/Aoudsung/throughline-agents.git
@@ -22,114 +38,64 @@ cd throughline-agents
 python3 setup.py workbench --demo --open
 ```
 
-Prefer a [ZIP download](https://github.com/Aoudsung/throughline-agents/archive/refs/heads/main.zip)? Extract it and run the last command from the folder containing `setup.py`.
+You can also [download the ZIP](https://github.com/Aoudsung/throughline-agents/archive/refs/heads/main.zip), extract it and run the last command from the folder containing `setup.py`.
 
-The demo is a fictional research team investigating a change in water quality. [Preview its workspace](docs/images/workbench-overview.png).
+1. Select **Try the comparison with four readings**. Omit low readings, then restore them and add an instrument offset. Both means are 12. Why do the paired differences disagree? [See the comparison](docs/images/workbench-probe.png)
+2. Choose **Explore research ideas**. Enter a question and optionally add sources or constraints. Preview the request the team would receive. [See the form](docs/images/workbench-discover.png)
+3. Open **Findings** to trace a claim to its source. Use **中 / EN** to switch languages. Press `Ctrl+C` to stop the demo and discard its changes.
 
-1. Open **Needs your input** to see why the team is asking for access to a calibration log. Reviewing the question makes no changes.
-2. Select a status under **Task progress** to see those tasks. Open one to read the original brief and replies.
-3. Choose **New task → Fill in an example**. Try different ways of dividing the work. You can edit the draft before saving.
-
-Use **中 / EN** in the top bar to change language. Stop the demo with `Ctrl+C` to discard its changes. [Workbench guide](docs/workbench.md) · [Mobile preview](docs/images/workbench-mobile.png)
+If the reference is only available twice a day, when should you measure? [See how three agents helped develop a stronger sampling strategy](docs/throughline.md#a-counterexample-that-improves-the-proposal), with a check you can rerun locally.
 
 ## Start a project
 
-**1. Install the skills.** From the checkout, replace `../my-project` with your project folder. The skills need Python 3.11+ and a compatible host. Node.js 24+ is needed for the workspace and Bridge.
+From the framework checkout, replace `../my-project` with your research folder.
 
 ```sh
 python3 setup.py install --project ../my-project
 ```
 
-Use `--dry-run` to preview the installation or `--skill-only` to skip the runtime. Installation creates no research documents, database, provider connections or background jobs.
+Installation requires Python 3.11+. Add `--dry-run` to preview or `--skill-only` to omit the runtime. Installation creates no research database, research documents, provider connections or background jobs.
 
-**2. Pick the kind of work.** Open the local workspace and choose **Settings → Project type → Save**. The type guides new tasks. Existing assignments keep their original plan.
+**To start the investigation**, open your project in Codex and type `$throughline` followed by your question. Use `$throughline-research` for an established investigation, experiment or proof. For persistent teams or additional hosts such as Claude Code and Antigravity, [connect Bridge](docs/mcp-setup.md).
+
+**To inspect a plan first**, use the full bundle with Node.js 24+.
 
 ```sh
+python3 setup.py discover --project ../my-project "Can we relax the requirement for complete observations?"
 python3 setup.py workbench --project ../my-project --open
 ```
 
-Prefer the terminal? Set a type with `python3 setup.py domain --project ../my-project --set engineering`. The [project guide](docs/throughline.md) covers the defaults for older installations.
+`discover` only previews the plan. Saving a team request in the workspace records it for the project Lead. Research starts when an authorized host runs the assignments. [Getting started](docs/getting-started.md) · [Mobile preview](docs/images/workbench-mobile.png)
 
-| Project type | Example request in Codex | What to verify |
-|---|---|---|
-| Engineering | `$throughline-engineering Fix the export that drops the final row.` | Replay the failing export and check existing callers. |
-| [Writing](docs/images/workbench-writing.png) | `$throughline-writing Turn these notes into a guide for a first-time user.` | Check the claims against their sources and walk through the instructions. |
-| Research | `$throughline-research Does the gain hold at the same training budget?` | Compare matched checkpoints and state what changes the decision. |
-| General | `$throughline-general Compare these two proposals and recommend one.` | Apply the same criteria, identify tradeoffs and name the decisive uncertainty. |
+## Choose how the team works
 
-**3. Open the project folder in Codex.** You can also start with just `$throughline` and a goal.
+A question is enough to begin. Ask for a specific mode when you want to shape the collaboration.
 
-```text
-$throughline Find out why export drops the last row. Fix it and repeat
-the failing case. Preserve the current format. Do not publish a release.
-```
+| Aim | Example request in Codex |
+|---|---|
+| **Boost** · Strengthen one idea | `$boost Find the strongest counterexample to this proposal. Revise the mechanism and retest it on the same case.` |
+| **Swarm** · Reconcile independent checks | `$swarm Check training exposure, leakage and metric definitions independently. Resolve disagreements from the original records.` |
+| **Teamwork** · Let one result guide the next step | `$teamwork Verify the baseline, then design a matched control. If the mechanism fails, develop a rival explanation for the same question.` |
 
-When the work continues in another session, point it to the saved result.
-
-```text
-$throughline Continue from the export fix. Check that the old importer
-still reads the new file. Tell me what changed and what remains untested.
-```
-
-The project can use existing files or [Throughline Memory](docs/throughline.md#use-memory-with-an-existing-brief). The local workspace helps you inspect the work and its sources. Opening it never launches a model.
-
-## Choose how the work runs
-
-Describe the outcome in ordinary language, or ask for a mode when you know what kind of help you want.
-
-| Situation | Ask Codex | What you should get |
-|---|---|---|
-| One conclusion is in doubt | `$boost Check whether the recommendation survives a stronger alternative.` | A candidate, an independent challenge and the result of retesting any revision. |
-| Different checks can run together | `$swarm Check the data split and the metric calculation independently.` | Separate findings reconciled into one answer, with conflicts and missing evidence identified. |
-| One decision affects later work | `$teamwork Audit the baseline, design a fair comparison, then review the result.` | A plan with dependencies, a check at each research stage and a review of the final result. |
-
-For sustained team runs, connect an authorized [Agent Bridge](docs/mcp-setup.md). The provider you choose needs its own local login. Automatic effort selection and discovery of additional Codex models use a [separate Luna Router installation](docs/mcp-setup.md#assignment-routing). You can inspect a plan before launching any worker.
-
-<details>
-<summary><strong>Worked example · When a higher score is not enough</strong></summary>
-
-A team agreed to scale up only if the average improvement reached one percentage point and no seed regressed. Here are the results from a synthetic comparison, in percentage points relative to the baseline.
-
-| Training budget | Seed 41 | Seed 42 | Seed 43 | Average |
-|---|---:|---:|---:|---:|
-| Twice the baseline | +3.4 | +2.8 | +2.9 | +3.03 |
-| Same as the baseline | +2.4 | −0.2 | +2.3 | +1.50 |
-
-For research projects with recorded predictions, `python3 setup.py focus --project ../my-project` shows the current question and affected work without launching an experiment.
-
-The matched result clears the average threshold. Seed 42 fails the second condition. **Hold the larger run and inspect that seed.** An independent data audit can continue. A later reviewer can see exactly which observation would justify reopening the decision.
-
-[Research example and limits](docs/research-decisions.md) · [Decision record format](skills/codex-research-orchestrator/references/research-focus.md)
-
-</details>
+[Collaboration examples](docs/collaboration-modes.md) · [Revising a decision](docs/research-decisions.md) · [Memory commands](docs/memory-tool.md)
 
 ## Update an existing project
 
-From the **project folder**, preview the update and then apply it when ready.
+For multiple registered projects, run [`cro-sync`](docs/local-sync.md) when you want to publish your local source. It backs up managed changes and runs only on demand.
+
+For a standalone installation, run these commands in the **project folder**. The first previews changes. The second installs from GitHub `main`.
 
 ```sh
 python3 .research-orchestrator/update.py --check
 python3 .research-orchestrator/update.py
 ```
 
-The preview reports the candidate commit and changed files. Use the printed `--revision` command to install that exact commit. The unpinned command checks GitHub `main` again. Backups go to `.research-orchestrator/backups/`.
-
-For [older projects or offline updates](docs/getting-started.md#updating-a-workspace), use a local checkout. If you maintain multiple registered projects, [`cro-sync`](docs/local-sync.md) publishes your local source to those projects when you run it.
-
-[Throughline Core, Bridge, Router, Memory and Workspace](docs/throughline.md#how-the-parts-fit)
+Use the printed `--revision` command to apply the exact previewed commit. The [migration guide](docs/throughline.md#upgrading-from-codex-research-orchestrator) covers older projects, local customizations and offline updates. Existing research records and `$codex-research-orchestrator` remain available.
 
 ## What stays local
 
-Throughline Memory uses `.research-memory/`. The project type lives in `.throughline/`. The optional Bridge stores assignments and messages separately in `.agent-bridge/`. The workbench reads these records on your computer. Keep the private workbench URL, account settings, project records and databases out of public commits.
+The workbench listens on your computer. Keep its private URL, account settings, project records and databases out of public commits. Dispatching real work can send the brief and permitted material to the selected provider. Distinguish measured results, proposed tests and unverified novelty claims when reviewing a recommendation.
 
-Saving a task does not call a provider. Starting a real assignment can send its brief and permitted material to the selected provider. Check the recipient and file scope first. Open the source behind a finding before relying on it.
-
-| I want to… | Read |
-|---|---|
-| Install in an existing codebase or diagnose a missing skill | [Getting started](docs/getting-started.md) · [Setup guide](SETUP.md) |
-| View tasks, review a result or pause new work | [Workbench](docs/workbench.md) · [API](docs/workbench-api.md) |
-| Connect Codex, Claude Code or Antigravity | [Connection guide](docs/mcp-setup.md) · [Model catalog](runtimes/agent-bridge/docs/model-catalog.md) |
-| Understand how the team handles disagreement | [Collaboration examples](docs/collaboration-modes.md) · [Memory commands](docs/memory-tool.md) |
-| Explore the design or verify its limits | [Design](docs/design.md) · [Related work](docs/related-work.md) · [Verification](docs/validation.md) |
+[Setup](SETUP.md) · [Workspace](docs/workbench.md) · [API](docs/workbench-api.md) · [Assignment routing](docs/mcp-setup.md#assignment-routing) · [Design](docs/design.md) · [Related work](docs/related-work.md) · [Verification](docs/validation.md)
 
 Maintained by [Aoudsung](https://github.com/Aoudsung) · [MIT License](LICENSE)

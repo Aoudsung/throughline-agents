@@ -29,16 +29,16 @@ MAX_TOMBSTONE_CHARS = 240
 ROLES = ("researcher", "reviewer", "implementer", "brainstormer", "optimizer", "fact_observer")
 STANCES = ("abductive_pioneer", "deductive_auditor", "zero_drift_executor")
 ROLE_CONTRACTS = {
-    "researcher": "Own problem formulation, mechanism hypotheses, falsifiable claim-bound checks, and synthesis (Codex Lead coordinator never edits business code directly).",
-    "reviewer": "Independent blind_review / formal_falsification via GPT Astra (never Gemini Carbon); surface counterexamples, tail failures, and fallback/coupling bloat.",
+    "researcher": "Own the scientific question, rival hypotheses, claim-bound checks, and synthesis. Preserve the question when a mechanism fails. The Codex Lead coordinator has no business code write scope.",
+    "reviewer": "Independent blind_review / formal_falsification via GPT Astra (never Gemini Carbon). Locate counterexamples, overlap with prior work, and the possibility of a stronger claim.",
     "implementer": "Execute scoped code & real-benchmark validation via Gemini Argon (Antigravity only), GPT Sol (project catalog), or PI Kimi/DeepSeek (one active writer per target path; complete core + baselines before formal runs).",
-    "brainstormer": "Web Pro chief macro architect + Gemini Carbon (Antigravity only) mechanism co-designer; search first-principles endogenous operators with zero fallback/wrapper layers.",
+    "brainstormer": "Web Pro chief macro architect + Gemini Carbon (Antigravity only) mechanism co-designer. Build on the closest result and derive a first-principles mechanism with a distinct prediction.",
     "optimizer": "Promote recurring process failures into automated lint/admission guards rather than bloating AGENTS.md or instruction prose.",
     "fact_observer": "Codex default/explorer read-only role paired with gpt-6-luna (low) for remote server scheduling (free VRAM >= peak + margin, excluding faulty GPUs) and 15-min Web Pro status checks (never invoke agent_type='Luna' for monitoring).",
 }
 STANCE_CONTRACTS = {
-    "abductive_pioneer": "Search first-principles mechanisms, invariant reformulations, and cross-domain operator mappings; state explicit assumptions before deriving consequences.",
-    "deductive_auditor": "Enforce object fidelity across text/equations/code, hunt tail/degeneracy/leakage failures (<5% truncation OFF), and apply the destructive deletion test.",
+    "abductive_pioneer": "State the assumptions of a new mechanism, derive rival predictions, and run a feasible authorized check. Use a failed prediction to develop a replacement for the original question.",
+    "deductive_auditor": "Check object fidelity, boundary cases, leakage, and the contribution of each claimed component. State the verified scope of a finding and what can be tested next.",
     "zero_drift_executor": "Zero silent semantic drift; on ambiguous scientific choices or under-specified real-benchmark constraints, stop and call bridge_handback(reasonCode='scientific_ambiguity').",
 }
 
@@ -187,17 +187,17 @@ def compile_jit_recency_card(profile="resume", recipient_profile="default", role
     if profile == "review" or role == "reviewer" or stance == "deductive_auditor":
         return (
             "[1] Object Fidelity: verify prose claims, equations, and code compute the exact same mathematical object.\n"
-            "[2] Tail & Leakage Hunt (<5% truncation OFF): check zero-variance, rank-collapse, boundary degeneracy, and train-to-eval leakage.\n"
-            "[3] Coupling Razor: run the destructive deletion test; reject >2 stacked heuristic patches and require endogenous operator repair."
+            "[2] Check boundary cases, rank collapse, leakage, and whether a component has the claimed effect. State what a valid null result bounds.\n"
+            "[3] Cite the closest prior result and its conditions. If a flaw overturns the mechanism, retain the question and propose a repair or a distinguishing check."
         )
     if recipient_profile == "gemini_panoramic":
         return (
             "[1] Five-Tuple Isomorphism: specify (bottleneck, source mechanism, preconditions, mapped operator, falsifiable prediction) for any cross-domain transfer.\n"
-            "[2] Verbatim Grounding: cite exact record/section anchors and mark unverified facts as UNOBSERVED."
+            "[2] Cite exact record or section anchors and mark unverified facts as UNOBSERVED. Credit equivalent work and look for an unresolved condition where the difference matters."
         )
     if recipient_profile == "pro_macro":
         return (
-            "[1] First-Principles Prose & Grounding: ground every claim against the attached GitHub repo or uploaded bundle (no SHA-256 verification ceremonies), answer at unrestricted depth on core invariants and structural trade-offs, state explicit assumptions, and derive testable claims."
+            "[1] Ground factual claims in the authorized repo or bundle. State what the closest result leaves open, derive rival mechanisms and give a testable prediction that distinguishes them."
         )
     if role == "implementer" or stance == "zero_drift_executor":
         return (
@@ -205,7 +205,7 @@ def compile_jit_recency_card(profile="resume", recipient_profile="default", role
             "[2] Claim-Bound Receipt Rigor: bind experiments/ablations to claim IDs and report exact commands, exit codes, diff scope, and raw metric deltas."
         )
     return (
-        "[1] Claim-Bound Endogenous Priority: run experiments against real benchmarks bound to paper claims; prefer endogenous operator repair over fallback/auxiliary patches."
+        "[1] Run inexpensive authorized checks tied to the scientific claim. If evidence overturns a mechanism, preserve the question and derive a replacement with a distinct prediction. Use real benchmarks for formal experiments."
     )
 
 

@@ -1,4 +1,4 @@
 interface:
   display_name: "Boost"
-  short_description: "Improve one result and test it against an alternative"
-  default_prompt: "Use $boost to improve this result, compare it with a concrete alternative and return the strongest verified version."
+  short_description: "Strengthen a research claim by testing a rival"
+  default_prompt: "Use $boost to challenge this mechanism and develop a stronger explanation from the evidence."

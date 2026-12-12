@@ -2,7 +2,7 @@
 // and the source viewer always preserve the project's exact text.
 globalThis.workbenchLanguage = {
   terms: {
-    'Processed':'已处理', 'General':'通用方案', 'Coding':'代码修改', 'Improvement':'改进现有成果',
+    'Discovery':'科研选题', 'Processed':'已处理', 'General':'通用方案', 'Coding':'代码修改', 'Improvement':'改进现有成果',
     'Investigation':'查找原因', 'Document review':'文稿复核', 'Light engineering':'小范围修改',
     'Synthesis':'整理结论', 'Read':'已读','Unread':'未读','Monitored':'跟进中','Validated':'已检查',
     'Queued':'已排队', 'Dispatched':'已安排','Disabled':'已关闭','Consumed':'已查看','Processing':'处理中', 'Pending approval':'等待同意', 'Ready for dispatch':'可以开始', 'Ready for review':'待复核',

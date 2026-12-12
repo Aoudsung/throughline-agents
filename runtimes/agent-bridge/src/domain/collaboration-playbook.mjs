@@ -11,7 +11,7 @@ function boostRoute(objective) {
   if (/\b(?:improve|refine|rewrite|strengthen|polish|redesign)\b|改进|优化|完善|改写|打磨|提升|润色/iu.test(objective)) return "improvement";
   return "investigation";
 }
-const teamworkRoutes = new Set(["general", "research", "engineering", "writing", "light_engineering", "document_review", "informal_math", "team_math", "lean4"]);
+const teamworkRoutes = new Set(["discovery", "general", "research", "engineering", "writing", "light_engineering", "document_review", "informal_math", "team_math", "lean4"]);
 // Defaults only apply after Teamwork is chosen and the objective has no specialist route.
 const domainRoutes = new Map([
   ["general", "general"], ["engineering", "engineering"],
@@ -20,6 +20,7 @@ const domainRoutes = new Map([
 const namePattern = /^[a-z][a-z0-9-]{0,47}$/;
 const namedMode = /^\s*(?:please\s+)?(?:use|start|run|launch|采用|启用|使用|启动)\s*(?:codex_)?(boost|swarm|teamwork)(?=\s|$|[,，、:：;；。.!])/i;
 const commandPrefix = /^\s*(?:\[\/((?:codex_)?(?:boost|swarm|teamwork))\]\\?\(slashCommand;\1\\?\)|[/$]((?:codex_)?(?:boost|swarm|teamwork)))(?=\s|$|[:：])\s*[:：]?\s*/i;
+const discoveryPrefix = /^\s*(?:\/discover|\$throughline|\[\/discover\]\\?\(slashCommand;discover\\?\))(?=\s|$|[:：])\s*[:：]?\s*/i;
 
 
 const strategyClauseBoundary = /[。！？!?；;\n]|\.(?=\s|$)/u;
@@ -102,6 +103,8 @@ function id(value, field) {
 }
 
 function chooseExplicit(prompt) {
+  const discovery = discoveryPrefix.exec(prompt);
+  if (discovery) return { mode: "teamwork", route: "discovery", prefix: discovery[0] };
   const match = commandPrefix.exec(prompt);
   const mode = (match?.[1] ?? match?.[2])?.toLowerCase().replace(/^codex_/, "");
   return modes.has(mode) && mode !== "auto" ? { mode, prefix: match[0] } : null;
@@ -112,6 +115,10 @@ export function collaborationSessionAttested(engine, child, root) {
   const binding = engine.repos.getTaskEvent(eventId)?.result;
   const conversationId = child.bound_conversation_id || child.metadata?.workflow?.owner?.conversationId || child.session_id;
   return Boolean(conversationId && binding?.actorAgent === child.assigned_to && binding.actorSessionId === conversationId);
+}
+
+export function isDiscoveryRequest(prompt) {
+  return typeof prompt === "string" && discoveryPrefix.test(prompt);
 }
 
 export function isCollaborationCommand(prompt) {
@@ -135,7 +142,7 @@ export function parseCollaborationIntent(originalPrompt, mode = "auto") {
   const constraints = [...new Set([...comparisonConstraints, ...clauses.filter(part =>
     /(?:\b(?:must not|do not|never|only use|within the approved|without changing)\b|不允许|禁止|不得|仅限|不得改变|必须保留|不要)/iu.test(part))])];
   return { originalPrompt, objective, mode: command?.mode ?? naturalMode ?? mode, requestedStrategy, excludedStrategy,
-    constraints, comparisonConstraints };
+    constraints, comparisonConstraints, ...(command?.route && { route: command.route }) };
 }
 
 const teamworkChecks = {
@@ -197,7 +204,9 @@ function teamworkRoute(intent, authored, domain) {
   const baseline = leanDemand ? "lean4" : documentDemand ? "document_review"
     : proofDemand ? (intent.requestedStrategy.teamSize === "large" ? "team_math" : "informal_math")
     : lightEngineeringDemand ? "light_engineering" : domainRoutes.get(domain) ?? "general";
-  if (leanDemand && authored && authored !== "lean4") throw new Error("The original objective requires Lean 4 formalization");
+  // A discovery question can itself concern Lean formalization. A normal
+  // implementation request still requires the specialist kernel checks.
+  if (leanDemand && authored && authored !== "lean4" && authored !== "discovery") throw new Error("The original objective requires Lean 4 formalization");
   const selected = authored ?? baseline;
   if (!teamworkRoutes.has(selected)) throw new Error(`Unknown teamwork route: ${selected}`);
   if (selected === "lean4" && !leanMention) throw new Error("Lean 4 requires explicit user intent");
@@ -280,6 +289,57 @@ function builtInTrack(id, title, objective, deliverable, acceptance, writeRoots 
   return { id, title, objective, deliverable, acceptance, writeRoots, dependsOn: [] };
 }
 
+// The first wave needs access to approved live sources. An "independent"
+// executor step would instead restrict the worker to a sealed evidence packet.
+function discoveryStages() {
+  const sources = [
+    builtInTrack("prior-art", "Find the frontier of the closest prior work",
+      "Find the strongest related result, including equivalent methods under other names. Identify exactly what it solved, the assumptions it needs and any gap between achieved and optimal performance.",
+      "One promising extension through a weaker assumption, an unresolved boundary, or a measurable improvement at matched budget.",
+      "Cite the source and precise claim. Distinguish prior success from proof of optimality. If search coverage is limited, mark novelty unresolved and identify the next source or comparison to check."),
+    builtInTrack("anomalies", "Locate a real anomaly or fragile assumption",
+      "Inspect original observations, error cases or a theorem's assumptions. Separate an actual discrepancy from a measurement artifact, selection effect or missing prerequisite.",
+      "A consequential boundary case and a question whose answer would change the explanation or method.",
+      "Trace the case to an observation or exact premise. When evidence is thin, propose the smallest measurement or derivation that distinguishes a real anomaly from an artifact."),
+    { ...builtInTrack("mechanisms", "Derive rival mechanisms",
+      "Independently derive a plausible mechanism and its strongest simpler rival, including a null explanation. For theory, contrast two claims by changing one stated assumption.",
+      "One question with predictions that diverge on the same observation or proof obligation.",
+      "Derive the smallest discriminating case. If an existing result refutes a mechanism, keep the valuable question and propose a replacement with a different prediction."),
+      workload: "panoramic_design" },
+  ];
+  const shortlist = builtInTrack("shortlist", "Select the most consequential open questions",
+    "Combine the three reports. Merge equivalent mechanisms while retaining distinct questions. Rank candidates by what answering them changes in a decision, explanation or theorem. Use disagreements to derive sharper predictions.",
+    "For each distinct candidate, give its question, its potential impact, closest result, proposed improvement and a discriminating observation or proof obligation.",
+    "Trace the ideas to their basis. When the original idea has already been studied, test where it can still improve. Turn uncertain assumptions into explicit probes.");
+  const challenges = [
+    builtInTrack("value-originality", "Challenge and strengthen value and originality",
+      "Independently find the closest equivalent result. Ask where its guarantees end, which assumption can be relaxed and what a stronger answer would change.",
+      "For each question, identify who would benefit and how. Sharpen the contribution if earlier work already supplies the initial answer.",
+      "Check a primary claim and its limitations. State what is known, what could improve and what is still uncertain. Missing evidence cannot establish novelty."),
+    builtInTrack("matched-alternatives", "Test the strongest matched alternatives",
+      "Reconstruct the strongest rival, simpler explanation and null case for every candidate. Match data, information, resources and outcomes, or match the assumptions and conclusion in a proof.",
+      "A matched-budget comparison with a meaningful improvement target, or a stronger theorem under explicitly compared assumptions.",
+      "Inspect the original settings or derivations. Identify confounds and the smallest adjustment that exposes a genuine difference between explanations."),
+    builtInTrack("cheap-disproof", "Run the cheapest informative check",
+      "Derive opposing predictions before looking at outcomes. Run a cheap authorized read-only check now, such as recomputing a contrast, inspecting an assumption or deriving a counterexample. If resources are missing, use an accessible boundary case and describe the next measurement. State what a null result would teach.",
+      "A feasible first check and a replacement mechanism or changed assumption to pursue if the current explanation fails.",
+      "Check prerequisites against actual sources. Distinguish a proposed test from an observed outcome. Tie any stop condition to the specific mechanism tested."),
+  ];
+  const recommendation = builtInTrack("recommendation", "Recommend the strongest next research move",
+    "Weigh all six independent contributions against the shortlist. Trace disagreements to primary evidence. Compare expected scientific impact, originality, discriminatory power and cost. Do not settle disagreements by vote.",
+    "Recommend one direction to pursue, a discriminating probe for the key uncertainty, or a pivot that preserves the question and replaces a refuted mechanism.",
+    "Explain the choice against the strongest alternative. Carry out the next cheap check when feasible. When a mechanism fails, preserve the question and develop a stronger replacement with a new prediction. State how each outcome changes the next action.");
+  return [
+    { ...shortlist, mode: "swarm", tracks: sources },
+    { ...recommendation, mode: "swarm", tracks: challenges, dependsOn: [shortlist.id] },
+  ];
+}
+
+const proposalGuidance = [
+  "Use a concise recommendation with the evidence that matters to the decision. You may also include check.proposal as {decision:'pursue'|'probe'|'pivot', question, reason, nextStep}.",
+  "Optional details include closestWork, difference, impact, mechanism, rival, prediction, rivalPrediction, probe, stopIf (for this mechanism), negativeValue and alternatives [{idea, reason}]. Use only what clarifies the next move.",
+].join("\n");
+
 function briefFor(track, context) {
   const { objective, originalPrompt, constraints, approval } = context;
   return [
@@ -306,6 +366,18 @@ function boostReviewBrief(brief, authorStepId, route) {
 }
 
 function planningBrief(intent, route) {
+  if (route === "discovery") return {
+    objective: intent.objective, originalPrompt: intent.originalPrompt, requestedStrategy: intent.requestedStrategy,
+    constraints: intent.constraints, route,
+    instructions: [
+      "Confirm the question, source access, budget and success criteria before approval. The discovery plan is read-only.",
+      "Bind each assignment to a distinct agent session. Workers form their own initial judgments before reading peer conclusions. Use only released inputs and approved primary sources.",
+      "Compare the strongest distinct candidates. Prior work can expose a remaining boundary, a weaker assumption or a better result at equal cost. Turn uncertainty into a test that distinguishes the strongest explanations.",
+      "Provide check.test and check.observed for each synthesis, challenge and final review. A structured check.proposal is optional.",
+      intent.requestedStrategy.boostScope === "substantive_tracks" && "Give every substantive assignment a separate Boost challenger.",
+    ].filter(Boolean),
+    specificationFields: ["mode", "route", "requirements", "strategy", "maxParallel", "comparisonProtocol", "requireChecks"],
+  };
   return {
     objective: intent.objective, originalPrompt: intent.originalPrompt, requestedStrategy: intent.requestedStrategy,
     constraints: intent.constraints,
@@ -345,16 +417,25 @@ export function prepareCollaboration({ objective, mode = "auto", domain = null, 
     }
   }
   const selected = intent.mode === "auto"
-    ? spec.mode ?? (Array.isArray(spec.milestones) ? "teamwork" : Array.isArray(spec.tracks) ? (spec.tracks.length > 1 ? "swarm" : "boost") : "auto")
+    ? spec.mode ?? (spec.route === "discovery" || Array.isArray(spec.milestones) ? "teamwork" : Array.isArray(spec.tracks) ? (spec.tracks.length > 1 ? "swarm" : "boost") : "auto")
     : intent.mode;
   if (!modes.has(selected) || (spec.mode && spec.mode !== selected)) throw new Error("The authored plan conflicts with the requested collaboration mode");
+  if (intent.route && spec.route != null && spec.route !== intent.route) throw new Error("The original request requires the discovery route");
+  if (spec.route === "discovery" && selected !== "teamwork") throw new Error("Discovery requires Teamwork mode");
   const route = selected === "boost" ? spec.route ?? boostRoute(intent.objective)
-    : selected === "teamwork" ? teamworkRoute(intent, spec.route, domain) : null;
+    : selected === "teamwork" ? teamworkRoute(intent, intent.route ?? spec.route, domain) : null;
+  if (route === "discovery") {
+    if (spec.requireChecks === false) throw new Error("Discovery requires observed checks");
+    if (spec.milestones !== undefined || spec.tracks !== undefined || spec.integration !== undefined) {
+      throw new Error("Discovery uses fixed milestones and tracks. Supply scope and success criteria through requirements and approval.");
+    }
+  }
   if (selected === "boost" && !boostRoutes.has(route)) throw new Error(`Unknown Boost route: ${route}`);
   const instructions = planningBrief({ ...intent, mode: selected }, route);
+  if (route === "discovery") domain = "research";
   if (domain != null) instructions.domain = domain;
   if (selected === "auto" || (selected === "swarm" && spec.tracks === undefined) ||
-      (selected === "teamwork" && spec.milestones === undefined)) {
+      (selected === "teamwork" && route !== "discovery" && spec.milestones === undefined)) {
     return { state: "needs_plan", mode: selected, route, planningBrief: instructions, nextAction: { action: "author_plan" } };
   }
   const comparisonProtocol = spec.comparisonProtocol == null ? null : normalizeComparisonProtocol(spec.comparisonProtocol);
@@ -376,11 +457,15 @@ export function prepareCollaboration({ objective, mode = "auto", domain = null, 
   const boostPairs = [];
   const milestones = [];
   const inheritedBoost = intent.requestedStrategy.boostScope === "substantive_tracks";
-  const requireChecks = spec.requireChecks ?? (route === "improvement");
+  const requireChecks = spec.requireChecks ?? (route === "improvement" || route === "discovery");
 
   function add(track, { stepId = track.id, memberId = stepId, kind = "work", dependsOn = [], primitive = false, memberRole = "author", brief = briefFor(track, context) } = {}) {
+    if (route === "discovery" && stepId === "recommendation") brief += "\n\n" + proposalGuidance;
+    if (route === "discovery" && comparisonProtocol) brief += "\n\nApproved comparison protocol:\n" + JSON.stringify(comparisonProtocol);
     if (requireChecks && ["challenge", "review", "synthesis"].includes(kind)) {
-      brief += '\nOn delivery include check: {test, observed} for a check you performed, plus evidence references. A concrete failure goes back to its author.';
+      brief += route === "discovery"
+        ? '\nReport an actual source or reasoning check in check.test and check.observed with evidence references. A null finding is a valid result. Return incorrect evidence to its author.'
+        : '\nOn delivery include check: {test, observed} for a check you performed, plus evidence references. A concrete failure goes back to its author.';
     }
     steps.push({ stepId, memberId, kind, description: track.title, brief, dependsOn, writeRoots: track.writeRoots });
     const workload = track.workload ?? (memberRole === "orchestrator" || kind === "synthesis" ? "panoramic_design"
@@ -446,6 +531,29 @@ export function prepareCollaboration({ objective, mode = "auto", domain = null, 
       builtInTrack("integration", "Integrate the verified track results", "Resolve interface or evidence conflicts across the named deliverables and assemble the complete result.",
         "Combined deliverable with source links and outstanding gaps", "Check every assigned track and cite current verifier receipts.");
     output = parallel(tracks, null, [], integration);
+  } else if (route === "discovery") {
+    for (const stage of discoveryStages()) {
+      const firstStep = steps.length;
+      const challenging = stage.id === "recommendation";
+      const upstream = output ? [output] : [];
+      for (const track of stage.tracks) {
+        const assignment = {
+          ...track,
+          objective: track.objective + "\nForm your own assessment before consulting any peer's conclusions from this wave." +
+            (challenging ? " If a candidate fails, identify a testable improvement or a better mechanism for the underlying question." : ""),
+        };
+        substantive(assignment, {
+          kind: challenging ? "challenge" : "work", memberRole: challenging ? "challenger" : "analyst",
+          dependsOn: [...upstream],
+        });
+      }
+      // Give each integrator the original receipts as well as any Boost
+      // checks so it can choose the most relevant evidence at current versions.
+      output = substantive(stage, {
+        kind: "synthesis", memberRole: "integrator", dependsOn: steps.map(step => step.stepId),
+      });
+      milestones.push({ ...stage, stepIds: steps.slice(firstStep).map(step => step.stepId), exitStepIds: [output] });
+    }
   } else {
     const entries = milestoneList(spec.milestones);
     const coverage = entries.flatMap(item => item.tracks ?? [item]);
@@ -484,8 +592,9 @@ export function prepareCollaboration({ objective, mode = "auto", domain = null, 
     output = substantive(verdict, { kind: "review", memberRole: "verifier", dependsOn: [...finished.values()].flat() });
   }
 
-  const final = builtInTrack("lead-check", selected === "teamwork" ? "Sentinel final acceptance check" : "Lead independent spot-check",
-    "Compare the current deliverable to the original request and each approved acceptance criterion. Independently replay or corroborate high-impact assertions and direct unresolved failures to the responsible step.",
+  const final = builtInTrack("lead-check", route === "discovery" ? "Verify the key claim and strongest objection" : selected === "teamwork" ? "Sentinel final acceptance check" : "Lead independent spot-check",
+    route === "discovery" ? "Verify the recommendation against the original question and approval. Check its most consequential assumption against the cited evidence. Identify the concrete next step and what a contrary observation would teach."
+      : "Compare the current deliverable to the original request and each approved acceptance criterion. Independently replay or corroborate high-impact assertions and direct unresolved failures to the responsible step.",
     "An evidence-linked decision covering every requested outcome",
     comparisonProtocol ? `Submit comparisonEvidence for the approved ${comparisonProtocol.purpose} protocol. Trace every in-scope cell to current evidence and distinguish proposed checks, measured results, and claims beyond the sampled settings.`
       : "Cite checks on current artifact versions, the reviewed findings and unresolved requirements.");
@@ -512,7 +621,7 @@ export function prepareCollaboration({ objective, mode = "auto", domain = null, 
     })),
   ];
   if (new Set(requirements.map(item => item.requirementId)).size !== requirements.length) throw new Error("Duplicate collaboration requirement ID");
-  const maxParallel = spec.maxParallel ?? (intent.requestedStrategy.teamSize === "large" ? 3 : Math.max(2, roles.length - 1));
+  const maxParallel = spec.maxParallel ?? (route === "discovery" || intent.requestedStrategy.teamSize === "large" ? 3 : Math.max(2, roles.length - 1));
   if (!Number.isInteger(maxParallel) || maxParallel < 1) throw new Error("maxParallel must be a positive integer");
   const collaboration = {
     schemaVersion: 1, mode: selected, route, originalPrompt: intent.originalPrompt, objective: intent.objective,

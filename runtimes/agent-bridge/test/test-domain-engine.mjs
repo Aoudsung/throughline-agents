@@ -926,7 +926,7 @@ test("15. L0-L4 effort/risk cognitive profile preservation and recordValidation 
   assert.ok(secondFail.jitGuidance);
   assert.equal(secondFail.jitGuidance.recommendedEffort, "high");
   assert.equal(secondFail.jitGuidance.consecutiveFailures, 2);
-  assert.ok(secondFail.jitGuidance.checklist.some((line) => /endogenous/i.test(line)));
+  assert.ok(secondFail.jitGuidance.checklist.some((line) => /competing explanation/i.test(line)));
 
   // Patch count >= 2 with pending/failed validation also triggers guidance
   engine.createTask({
@@ -963,7 +963,7 @@ test("15. L0-L4 effort/risk cognitive profile preservation and recordValidation 
   assert.ok(patchFail1.jitGuidance);
   assert.equal(patchFail1.jitGuidance.recommendedEffort, "high");
   assert.equal(patchFail1.jitGuidance.patchCount, 2);
-  assert.ok(patchFail1.jitGuidance.checklist.some((line) => /Two-Patch Escape Law/i.test(line)));
+  assert.ok(patchFail1.jitGuidance.checklist.some((line) => /derive a new prediction/i.test(line)));
 
   const patchFail2 = engine.recordValidation({
     taskId: "jit-patch-task",

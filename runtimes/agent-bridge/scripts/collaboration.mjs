@@ -27,8 +27,10 @@ const hasText = value => typeof value === "string" && value.trim().length > 0;
 
 const help = `Usage: collaboration.mjs [--project DIR] [--bridge-db FILE] [--worker] COMMAND
 
+  discover [QUESTION]
+    Preview a scientific discovery plan locally. Reads stdin if no question is given.
   open [--mode MODE] [--event-id KEY] [REQUEST]
-    Quote the verbatim request or pipe it on stdin. A quoted /boost, /swarm,
+    Quote the verbatim request or pipe it on stdin. A quoted /discover, /boost, /swarm,
     or /teamwork request can also be passed directly in place of COMMAND.
   status TASK_ID | resume TASK_ID | brief TASK_ID STEP_ID
   plan | approve | start | dispatch | child | claim | bind | receipt | accept | board
@@ -201,9 +203,16 @@ async function main() {
     positional = positionals;
     command = "open";
   }
-  if (!tools.has(command)) throw new Error("Choose a collaboration command. See --help");
+  if (command !== "discover" && !tools.has(command)) throw new Error("Choose a collaboration command. See --help");
   const project = fs.realpathSync(values.project || process.cwd());
   if (!fs.statSync(project).isDirectory()) throw new Error("--project must be a directory");
+  if (command === "discover") {
+    const question = (positional.length ? positional.join(" ") : stdinText()).trim();
+    if (!question) throw new Error("Provide a research question or an observation to investigate");
+    const preview = prepareCollaboration({ objective: "/discover " + question, domain: "research" });
+    process.stdout.write(JSON.stringify({ ok: true, preview: true, ...preview }, null, 2) + "\n");
+    return;
+  }
   const { caller, session, profile, peers } = connection(project, values.worker);
   if (profile === "worker" && !workerCommands.has(command)) throw new Error(`${command} requires the lead profile`);
   const args = commandArgs(command, values, positional, project);

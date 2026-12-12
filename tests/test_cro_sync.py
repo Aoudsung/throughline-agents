@@ -96,6 +96,30 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sync.plan(groups, prior)
 
+    def test_migrate_legacy_skills_only_in_registered_unmodified_trees(self):
+        keys = [
+            "p/.agents/skills/throughline-general/SKILL.md",
+            ".codex/skills/throughline-writing/SKILL.md",
+            "archived/.agents/skills/throughline-general/SKILL.md",
+            "p/.agents/skills/throughline-engineering/SKILL.md",
+            "p/.agents/skills/throughline-writing/SKILL.md",
+        ]
+        prior = dict.fromkeys(keys, OLD)
+        for key in keys:
+            sync.atomic(self.home / key, OLD)
+        sync.atomic(self.home / keys[3], LOCAL)
+        sync.atomic((self.home / keys[4]).with_name("notes"), LOCAL)
+        groups = {"p/.research-orchestrator/install.json": ("p", NEW),
+                  ".codex/skills/throughline/SKILL.md": ("global", NEW)}
+        changes = sync.plan(groups, prior)
+        self.assertEqual(set(changes), set(keys[:2]) | groups.keys())
+        saved = sync.publish(changes, self.backups)
+        self.assertFalse((self.home / keys[0]).exists())
+        self.assertEqual(sync.data(self.home / keys[3]), LOCAL)
+        sync.publish(sync.restore(saved.name), self.backups)
+        for key in keys[:2]:
+            self.assertEqual(sync.data(self.home / key), OLD)
+
     def test_archive_is_stable_and_unsafe_entries_are_refused(self):
         self.assertEqual(sync.pack({"b": NEW, "a": OLD}), sync.pack({"a": OLD, "b": NEW}))
         for key in ("../other", "/etc/outside"):

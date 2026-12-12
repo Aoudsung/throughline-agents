@@ -1,19 +1,21 @@
 ---
 name: codex-research-orchestrator
-description: Coordinate sustained research with source-backed continuation and authorized agent collaboration. Use to start or resume research, challenge a difficult result with Boost, run independent Swarm tracks, or coordinate dependent Teamwork milestones.
+description: Continue existing research projects with their evidence, constraints and agent sessions intact. Use this compatibility entry for Codex Research Orchestrator requests, research memory, reproducible experiments and scientific review.
 license: MIT
 metadata:
-  version: "1.8.0"
+  version: "1.9.0"
 ---
 
 # Throughline Research · research workflow and compatibility entry
+
+For original research proposals, use [Throughline discovery](../throughline/SKILL.md). Its Teamwork route `discovery` generates the read-only plan for finding, challenging and strengthening a direction. Keep the existing project memory and run identifiers. Use the workflow below for established investigations.
 
 Start from the decision the user needs. Identify the one uncertainty whose answer changes the next action. Do the cheapest authorized check that can distinguish the leading explanation from a credible alternative. Give the first usable finding early, with its limits. One owner can finish a bounded task.
 
 ## When research changes direction
 
 - For a consequential unresolved choice, read [Evidence and next action](references/research-focus.md). Have the Lead extract the decision, competing predictions, matched test, affected steps and what each outcome changes. Keep this in an optional question record with `probe` when persistence helps. Do not ask users to fill a form.
-- Use fresh analysis only where an alternative prediction or a counterexample can change the outcome. Freeze the first reading on permitted primary material before sharing the candidate. If the predictions coincide, change the observation or end the debate.
+- Preserve first readings on permitted primary material before sharing the candidate. If the predictions coincide, change the observation. Use a close prior result to look for an unresolved boundary, weaker premise or improvement at matched cost. If an observation refutes a mechanism, preserve the question, develop a replacement and check what it predicts differently.
 - On new evidence or resumption, use `research_memory(action="focus")` or the installed `scripts/research_setup.py focus --project .` with the setup Python. Treat `state.md` as a snapshot. Verify scope, controls and source versions. Record the observed result once and the decision it supports. Distinguish invalid tests from inconclusive results. State what was ruled out and what would reopen it.
 - Before dispatch and acceptance, hold affected work, revise invalidated steps through the board and resume the responsible members. Keep unrelated work moving. Tell the user which judgment changed, the evidence, what stops or continues, and the next action. Surface only decisions that require their authority.
 
@@ -58,7 +60,7 @@ Determine task type (Original research / Reproduction / Survey / Bounded support
 - **Construction & Endogenous Loop:**
   1. *Ground & complete before formal runs:* Inspect real benchmarks and baselines before building machinery. Finish core method + baseline implementations together before launching unified formal suites.
   2. *For original mechanism design:* Derive representation, operator, and update from one invariant relationship; reject fallback wrappers, heuristic gates, staged releases, calibration layers, or synthetic/toy stand-ins (enforced at task intake).
-  3. *Claim-bound verification & Two-Patch Escape:* Bind every experiment and self-only ablation to explicit paper claims (`C1`/`C2`...). After `>=2` failed local patches without simplification, freeze patching and escalate via `Web Pro` / `Carbon`.
+  3. *Claim-bound verification:* Link experiments and ablations to the scientific claim they test. When local patches repeatedly fail, revisit the mechanism, derive a simpler alternative and seek a fresh reading through an approved session.
   4. *Single-writer safety & Epistemic-delta gate:* Lead coordinator never edits business code; keep one active writer per target path; break zero-delta loops via discriminative probes or two-branch forks.
 
 ## Stopping & Delivery

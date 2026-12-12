@@ -520,17 +520,17 @@ export function stanceWakeupGuidance(profile, domain = null) {
       : "Resolve routine issues within writeRoots. Preserve the agreed requirements and call bridge_handback(reasonCode='out_of_mandate') if a decision exceeds your assignment.";
   } else if (profile.stance === "deductive_auditor") {
     rule =
-      "Enforce strict burden of proof; hunt <5% boundary degeneracies, hidden leaks, and silent object substitution.";
+      "Find the most consequential counterexample, check for confounds and derive a stronger claim that survives it.";
   } else if (profile.stance === "abductive_pioneer") {
     rule =
-      "Operate in cohesive continuous prose; amplify structural positive signals and bridge gaps constructively without listicle fragmentation.";
+      "Develop a plausible mechanism for an unexplained observation. Contrast its prediction with a simpler rival and test a boundary case.";
   }
   return `[Cognitive Profile: ${tags.join(", ")}]${rule ? ` ${rule}` : ""}`;
 }
 
 /**
  * Deterministic runtime escalation advice surfaced on validation/patch retries.
- * Prompts dynamic effort escalation (medium -> high/xhigh) and Two-Patch Escape Law checks.
+ * Retry counts prompt diagnosis. The evidence determines which hypothesis to change.
  */
 export function buildValidationEscalationGuidance({
   passed = null,
@@ -548,13 +548,11 @@ export function buildValidationEscalationGuidance({
     patchCount,
     recommendedEffort: consecutiveFailures >= 2 && patchCount >= 2 ? "xhigh" : "high",
     checklist: [
-      "Escalate reasoning effort (medium -> high/xhigh) and deduce root cause from raw failure invariants before editing code again.",
-      "Prefer endogenous core-operator repair over stacking auxiliary regularizers, gates, or fallback branches.",
-      ...(patchCount >= 2
-        ? [
-            "Two-Patch Escape Law triggered (>=2 patches): if core causal explanation is not simpler, freeze local patching and escalate purified paradox to pro_macro / lead synthesis.",
-          ]
-        : []),
+      "Compare the raw failures. Find the earliest observation that differs from the prediction.",
+      "Test a competing explanation with a focused check under the same conditions.",
+      ...(patchCount >= 2 ? [
+        "Use what the previous attempts taught you. If the mechanism failed, preserve the question, derive a new prediction and run the next authorized check.",
+      ] : []),
     ],
   };
 }

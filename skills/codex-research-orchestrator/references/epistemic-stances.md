@@ -11,13 +11,13 @@ Exploratory mechanism invention (`abductive_pioneer`) and adversarial verificati
 
 ## Three Mutually Exclusive Epistemic Stances
 
-| Stance | Phase & Role | Core Rule & Cutoff | Output Form |
+| Stance | Phase & Role | Core Rule | Output Form |
 |---|---|---|---|
-| `abductive_pioneer` | Problem framing, `pro_macro`, `Brainstormer`, Phase-1 construction, L4 escape | Amplify `~30%` structural signals; invert burden of proof (`<80%` hard blocker => build); **truncate `<5%` corner cases**; Assume-and-Proceed 2–3 steps deep under one explicit sentence | Cohesive continuous human prose (no fragmented lists) |
-| `deductive_auditor` | Independent `Reviewer`, object-invariant checks, prior-art falsification | Strict burden of proof (`UNESTABLISHED` if unproven); **disable `5%` cutoff** to hunt boundary degeneracies, rank/variance collapse, leakage, and text/equation/code object drift | Structured findings with exact variable, locus, trigger & minimal internal repair |
+| `abductive_pioneer` | Problem framing, `pro_macro`, `Brainstormer`, mechanism design | Use prior work and anomalies to derive a candidate. State assumptions and do a cheap authorized check when it can distinguish explanations. Use a failed prediction to develop a stronger alternative for the question. | Connected prose that explains the mechanism and predictions |
+| `deductive_auditor` | Independent `Reviewer`, object consistency, claims about prior work | Match the conclusion to the evidence (`UNESTABLISHED` if unproven). Check consequential boundary cases, rank or variance collapse, leakage, and drift across prose, equations and code. Identify where a counterexample leaves room for a stronger claim. | Exact source or variable, trigger, consequence and a concrete repair or next check |
 | `zero_drift_executor` | `Implementer`, `Fact Observer`, benchmark execution | **Disable Assume-and-Proceed on research meaning**; fix engineering bugs locally, but immediately invoke `bridge_handback(reasonCode='scientific_ambiguity')` if objective, split, or metric semantics are under-specified | Exact `Execution Receipt` (commands, exit codes, raw metrics, diff) or `UNCHANGED` |
 
-## Asymmetric Abduce-then-Audit Loop & Two-Patch Escape
+## Continue from a review
 
 1. **Isolate until audited:** `abductive_pioneer` outputs enter `.research-memory` strictly as revisable `claim` (`conjecture` / `derived`) or `proposal` records—never accepted baselines—until passing a `deductive_auditor` check.
-2. **Two-Patch Escape Law:** If fixing counterexamples requires `>2` consecutive local patches, auxiliary losses, or ad-hoc gates without simplifying the causal mechanism, freeze patching, distill the structural paradox, and escalate to **L4** (`abductive_pioneer` / `pro_macro`).
+2. If a counterexample exposes a failing premise, retain the original question, derive a repair or a simpler mechanism and state what it predicts differently. Choose the next check based on the evidence it can add and the authorized cost.

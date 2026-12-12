@@ -27,11 +27,11 @@ Isolation covers prompts, inherited conversation history, attachments, and files
 - **External-author mode:** Assign implementation, self-checks, and routine repairs together to one author; consolidate repair requests against a concrete artifact revision without re-doing full checks unless evidence contradicts claims.
 - **Direct peer exchange:** Peers may message within recorded authorization, but `blind_analysis` and `blind_review` tasks are engine-blocked from `bridge_subscribe_thread` cross-thread fan-out (`agent-bridge`). Out-of-scope ambiguities immediately call `bridge_handback`.
 
-## Progressive Multi-Round Dialogue & Controlled Forks
+## Resolve disagreements through evidence
 
-1. **Round 1 (Peeling):** Align definitions, hidden assumptions, and notation.
-2. **Rounds 2..K (Epistemic-Delta Gate):** Continue only while each turn adds a new derivation step, counterexample, operator revision, or diagnostic measurement.
-3. **Two-Turn Zero-Delta Fuse:** After two consecutive turns repeating existing claims without new math/data, intervene with a targeted Tier-1 diagnostic or record a **Controlled Two-Branch Hypothesis Fork** with its discriminative metric (or escalate via `pro_macro`).
+1. Align definitions, assumptions and notation after independent readers record their first judgments.
+2. Find where the explanations predict different observations. If they agree on the available observation, derive a boundary case, look for another measurement or combine equivalent proposals.
+3. Execute an inexpensive authorized check when it can change the choice. Use a counterexample to reconstruct the candidate or propose a different mechanism for the original question. Preserve unresolved assumptions for the next reader.
 
 ## Bimodal Low-Entropy Communication
 

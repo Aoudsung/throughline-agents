@@ -390,7 +390,7 @@ function normalizePlan(engine, task, requestedMode, input, allowPendingBindings)
 }
 
 function normalizeCollaboration(value) {
-  const fields = ["schemaVersion", "mode", "route", "originalPrompt", "objective", "brief", "requestedStrategy", "milestones", "roles", "boostPairs", "finalStepId", "comparisonProtocol"];
+  const fields = ["schemaVersion", "mode", "route", "domain", "originalPrompt", "objective", "brief", "requestedStrategy", "milestones", "roles", "boostPairs", "finalStepId", "comparisonProtocol"];
   const encoded = value && JSON.stringify(Object.fromEntries(fields.filter(key => Object.hasOwn(value, key)).map(key => [key, value[key]])));
   if (!value || typeof value !== "object" || Array.isArray(value) || !encoded || Buffer.byteLength(encoded) > 64 * 1024) {
     throw new Error("Work plan collaboration must be a JSON object up to 64 KiB");
@@ -1076,6 +1076,31 @@ function closeTasks(engine, root, run) {
   }
 }
 
+// The workbench can display plain-language receipts too. Capture only the
+// proposal fields a researcher supplied, without inventing a decision.
+function researchProposal(value) {
+  if (typeof value !== "object" || Array.isArray(value)) throw new Error("check.proposal must be an object");
+  const result = {};
+  if (value.decision != null) {
+    if (!["pursue", "probe", "pivot"].includes(value.decision)) {
+      throw new Error("check.proposal.decision must be pursue, probe or pivot");
+    }
+    result.decision = value.decision;
+  }
+  for (const field of ["question", "reason", "nextStep", "closestWork", "difference", "impact", "mechanism",
+    "rival", "prediction", "rivalPrediction", "probe", "stopIf", "negativeValue"]) {
+    if (value[field] != null) result[field] = required(value[field], "check.proposal." + field);
+  }
+  if (value.alternatives != null) {
+    result.alternatives = records(value.alternatives, "check.proposal.alternatives").map(item => ({
+      idea: required(item.idea, "alternative idea"),
+      ...(item.reason != null && { reason: required(item.reason, "alternative reason") }),
+    }));
+  }
+  if (Buffer.byteLength(JSON.stringify(result)) > 64 * 1024) throw new Error("check.proposal exceeds 64 KiB");
+  return result;
+}
+
 function observedCheck(run, step, value) {
   if (value == null) {
     if (run.collaboration?.requestedStrategy?.requireChecks && isCheck(step)) {
@@ -1088,6 +1113,8 @@ function observedCheck(run, step, value) {
   if (test === observed) throw new Error("The observation must describe the result of the test");
   const inputs = byId(run.steps, "stepId");
   return { test, observed, ...(value.alternative != null && { alternative: required(value.alternative, "check.alternative") }),
+    ...(run.collaboration?.route === "discovery" && step.stepId === "recommendation" &&
+      value.proposal != null && { proposal: researchProposal(value.proposal) }),
     inputs: step.dependsOn.map(stepId => {
       const input = inputs.get(stepId);
       return { stepId, stepVersion: input.version, receiptId: input.receipt.receiptId };
@@ -1249,6 +1276,7 @@ export function submitBoundWorkRunReceipt(engine, task, args) {
       taskId: run.taskId, runId: receipt.runId, stepId: receipt.stepId, stepVersion: receipt.stepVersion,
       receiptId: args.receiptId, actorAgent: args.actorAgent, actorSessionId: args.actorSessionId,
       outcome: args.outcome, summary: args.summary, evidenceRefs: receipt.evidenceRefs,
+      ...(receipt.check !== undefined && { check: receipt.check }),
       ...(receipt.comparisonEvidence !== undefined && { comparisonEvidence: receipt.comparisonEvidence }),
     });
   }

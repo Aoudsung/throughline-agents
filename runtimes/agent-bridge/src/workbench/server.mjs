@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { ProjectReader, BRIDGE_FILE, safePath, projectDomain, fail, normalizeTask, normalizeMessage, normalizeDecision, collaborationSummary, numberParam } from './reader.mjs';
+import { ProjectReader, BRIDGE_FILE, safePath, fail, normalizeTask, normalizeMessage, normalizeDecision, collaborationSummary, numberParam } from './reader.mjs';
 import { DemoReader } from './demo.mjs';
 import { callBridgeTool } from './mcp-client.mjs';
 import { resolveBinary } from '../core/process-runner.mjs';
@@ -39,22 +39,14 @@ function string(body, key, required = false, max = 16000) {
   return value;
 }
 function agent(value) { if (!AGENTS.includes(value)) throw fail('INVALID_AGENT', 'Unknown agent'); return value; }
-function bodyJSON(req, singleField = false) {
+function bodyJSON(req) {
   return new Promise((resolve, reject) => {
     const chunks = []; let bytes = 0;
     req.on('data', chunk => { bytes += chunk.length; if (bytes <= BODY_LIMIT) chunks.push(chunk); });
     req.on('error', reject);
     req.on('end', () => {
       if (bytes > BODY_LIMIT) return reject(fail('BODY_TOO_LARGE', 'Request body exceeds 128 KiB', 413));
-      try {
-        const text = Buffer.concat(chunks).toString('utf8');
-        // A valid domain name contains no colon. Reject ambiguous duplicate
-        // fields before JSON.parse silently keeps only the last value.
-        if (singleField && text.indexOf(':') !== text.lastIndexOf(':')) {
-          return reject(fail('INVALID_BODY', 'Expected only one domain field'));
-        }
-        resolve(JSON.parse(text));
-      }
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
       catch { reject(fail('INVALID_JSON', 'Malformed JSON body')); }
     });
   });
@@ -77,63 +69,10 @@ function summarizeOperation(op) {
 }
 function operationError(error) { return { code: error.code || 'INTERNAL_ERROR', message: error.message, ...(error.details ? { details: error.details } : {}) }; }
 
-function saveProjectDomain(project, root, body, version) {
-  if (!root) throw fail('DEMO_READ_ONLY', 'The demo project type is fixed', 403);
-  validateObject(body, ['domain']);
-  const { domain } = body;
-  if (!['general', 'engineering', 'writing', 'research'].includes(domain)) throw fail('INVALID_DOMAIN', 'Unknown project type');
-  const same = (a, b) => a && b && a.dev === b.dev && a.ino === b.ino;
-  const conflict = () => fail('DOMAIN_CONFLICT', 'Project settings changed. Refresh before saving.', 409);
-  const check = () => {
-    if (!same(root, fs.lstatSync(project)) || fs.realpathSync(project) !== project) throw conflict();
-    const current = projectDomain(project);
-    if (!current.domainVersion) throw fail('INVALID_CONFIGURATION', 'Check .throughline/domain.json before saving', 409);
-    if (!version) throw fail('VERSION_REQUIRED', 'Supply the project domainVersion in If-Match', 428);
-    if (current.domainVersion !== version) throw conflict();
-    return current;
-  };
-  try {
-    const before = check();
-    if (before.domainSource === 'configured' && before.domain === domain) return before;
-    const directory = safePath(project, '.throughline');
-    if (!fs.existsSync(directory)) fs.mkdirSync(directory, { mode: 0o700 });
-    const parent = fs.lstatSync(directory);
-    if (!parent.isDirectory()) throw conflict();
-    const target = safePath(project, '.throughline/domain.json');
-    // The exclusive staging file is also the writer lock. Publishing it by
-    // rename leaves the previous configuration intact until the final step.
-    const lock = safePath(project, '.throughline/domain.lock');
-    const fd = fs.openSync(lock, 'wx', 0o600);
-    let staged, published = false;
-    const owned = () => same(parent, fs.lstatSync(directory)) &&
-      same(staged, fs.lstatSync(lock, { throwIfNoEntry: false }));
-    try {
-      staged = fs.fstatSync(fd);
-      fs.writeFileSync(fd, JSON.stringify({ domain }, null, 2) + '\n');
-      fs.fsyncSync(fd);
-      check();
-      if (!owned() || fs.fstatSync(fd).nlink !== 1) throw conflict();
-      fs.renameSync(lock, target);
-      published = true;
-    } finally {
-      fs.closeSync(fd);
-      if (!published && owned()) fs.unlinkSync(lock);
-    }
-    const saved = projectDomain(project);
-    if (saved.domainSource !== 'configured' || saved.domain !== domain) throw conflict();
-    return saved;
-  } catch (error) {
-    if (error.status) throw error;
-    if (error.code === 'EEXIST') throw conflict();
-    throw fail('DOMAIN_SAVE_FAILED', 'Cannot save the project type. Check folder permissions.', 409);
-  }
-}
-
 export async function createWorkbench({ project, bridgeDb, port = 0, demo = false, fixture, toolClient = callBridgeTool } = {}) {
   if (!project) throw fail('PROJECT_REQUIRED', 'Select a project explicitly');
   project = demo ? path.resolve(project) : fs.realpathSync(project);
-  const root = demo ? null : fs.statSync(project);
-  if (root && !root.isDirectory()) throw fail('INVALID_PROJECT', 'Project must be a directory');
+  if (!demo && !fs.statSync(project).isDirectory()) throw fail('INVALID_PROJECT', 'Project must be a directory');
   const resolvedBridgeDb = !demo && bridgeDb ? path.resolve(bridgeDb) : null;
   const reader = demo ? new DemoReader(fixture) : new ProjectReader(project, { bridgeDb: resolvedBridgeDb });
   const leadAgent = agent(process.env.BRIDGE_WORKBENCH_LEAD_AGENT || 'codex');
@@ -163,6 +102,7 @@ export async function createWorkbench({ project, bridgeDb, port = 0, demo = fals
   const providerCall = (provider, tool, args, timeoutMs, caller = 'codex') => toolClient({ project, dbPath: writerPath(), provider, caller, tool, args, timeoutMs });
   async function createCollaboration({ title, prompt, priority, readRoots, writeRoots, mode }) {
     const preview = prepareCollaboration({ objective: prompt, mode, domain: demo ? 'research' : readProjectDomain(project) });
+    if (preview.route === 'discovery') writeRoots = [];
     if (demo) {
       const task = { id: crypto.randomUUID(), title, prompt, fromAgent: leadAgent, assignedTo: leadAgent, priority,
         isolationProfile: 'shared', status: 'pending', phase: 'ready', phaseLabel: 'Ready', createdAt: now(), updatedAt: now(),
@@ -460,12 +400,8 @@ export async function createWorkbench({ project, bridgeDb, port = 0, demo = fals
       if (req.method !== 'POST') throw fail('METHOD_NOT_ALLOWED','Method not allowed',405);
       if (req.headers.origin !== origin) throw fail('INVALID_ORIGIN','Writes require the exact workbench Origin',403);
       if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] || '')) throw fail('JSON_REQUIRED','Writes require application/json',415);
-      const body = await bodyJSON(req, url.pathname === '/api/domain');
+      const body = await bodyJSON(req);
       if (url.pathname === '/api/tasks') send(res,201,await createTask(body));
-      else if (url.pathname === '/api/domain') {
-        if (url.search) throw fail('INVALID_DOMAIN', 'Project type takes no query parameters');
-        send(res,200,saveProjectDomain(project, root, body, req.headers['if-match']));
-      }
       else if (url.pathname === '/api/messages') send(res,201,await message(body));
       else if (url.pathname === '/api/control') send(res,200,await control(body));
       else if (url.pathname === '/api/router-mode') send(res,200,await setRouterMode(body));

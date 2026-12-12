@@ -10,7 +10,7 @@
    - `source` / `evidence`: primary texts or direct measurements (no inherited judgments);
    - `claim`: `conjecture | derived | supported | refuted`, with explicit conditions;
    - `proposal`: complete candidate version submitted for review;
-   - `decision`: current mechanism choice or tombstone (`<=40` words for ruled-out routes);
+   - `decision`: current mechanism choice, a check that would change it, or why a tested mechanism failed under specific conditions. Keep revision and withdrawal reasons compact and link the full evidence;
    - `evaluation`: participant review tied to a proposal version (not primary evidence);
    - `checkpoint`: task ID, delivery revision, active cursor, and next action.
 
@@ -19,7 +19,7 @@
 Pass `role`, `stance`, `profile`, and `recipient_profile` to `research_context` (`memory.database_context`) so boilerplate contracts compile deterministically without consuming Lead output tokens:
 
 - **Static KV-cache prefix (`anchor_prefix_chars`):** `header` + verbatim `controls` + `=== Role & Stance Contract ===` + deterministic `anchor` records (`target` + `required` + closure) remain byte-identical across queries sharing the same anchor set.
-- **Dynamic tail (`=== JIT Recency Check ===`):** Appended at the packet end when non-default `profile`/`recipient_profile`/`role`/`stance` is active (`deductive_auditor` `<5%` cutoff + Coupling Razor, `gemini_panoramic` Five-Tuple Isomorphism, `pro_macro` first-principles prose, `zero_drift_executor` ambiguity handback).
+- **Dynamic tail (`=== JIT Recency Check ===`):** Adds guidance for the recipient and assignment. Reviewers check scope, prior work and the effect of components. Exploratory readers identify what a trusted result leaves open and what evidence would distinguish the alternatives. Implementers preserve scientific semantics and hand back unresolved choices.
 
 | `recipient_profile` | Intended Model / Mode | Default `max_chars` & Packing Behavior |
 |---|---|---|
@@ -42,5 +42,5 @@ Pass `role`, `stance`, `profile`, and `recipient_profile` to `research_context` 
 - CLI fallback when MCP is unavailable:
   ```sh
   python3 /path/to/skill/scripts/research_memory.py --project DIR api context < query.json
-  python3 /path/to/skill/scripts/research_memory.py --project DIR context "terms" --profile review --role reviewer --stance deductive_auditor --allow 1 --target 2 --output pkt.md
+  python3 /path/to/skill/scripts/research_memory.py --project DIR context "terms" --profile review --role reviewer --stance deductive_auditor --allow 1,2 --target 2 --recipient-profile focused_curated --output pkt.md
   ```

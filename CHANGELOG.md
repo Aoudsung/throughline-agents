@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.9.0 — Multi-agent research discovery
+
+- Give `$throughline` a research area, an unexplained observation or a paper. A discovery run compares prior work, anomalies and rival mechanisms, challenges the strongest proposals and uses counterexamples to improve them.
+- Preview the read-only plan with `setup.py discover` or open a `/discover` request in Bridge. The bilingual workspace shows research proposals and their evidence. Try the interactive four-reading experiment in the demo.
+- New tasks use research defaults. Existing task history, research records and legacy profile files remain intact. Upgrades retire unmodified managed general, engineering and writing skills while preserving local changes. See [migration details](docs/throughline.md#upgrading-from-codex-research-orchestrator).
+
 ## v1.8.0 — Throughline
 
 - Start with `$throughline` or choose a domain skill for engineering, writing, research or general coordination. Boost, Swarm and Teamwork remain independent choices.

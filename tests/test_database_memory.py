@@ -185,9 +185,9 @@ class DatabaseTests(unittest.TestCase):
         self.assertIn('Stance (deductive_auditor):',pkt1['text'][:prefix_len])
         self.assertEqual('reviewer',pkt1['manifest']['role'])
         self.assertEqual('deductive_auditor',pkt1['manifest']['stance'])
-        self.assertTrue(pkt1['text'].rstrip().endswith('require endogenous operator repair.'))
+        self.assertTrue(pkt1['text'].rstrip().endswith('propose a repair or a distinguishing check.'))
         self.assertIn('=== JIT Recency Check ===',pkt1['text'])
-        self.assertIn('<5% truncation OFF',pkt1['text'])
+        self.assertIn('what a valid null result bounds',pkt1['text'])
 
     def test_cli_context_role_stance_and_jit_before_timestamp(self):
         rec_file=self.root/'source.md'

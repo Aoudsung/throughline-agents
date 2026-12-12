@@ -3,11 +3,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import vm from "node:vm";
 import { BridgeDatabase } from "../src/core/bridge-db.mjs";
 import { registerBridgeTools } from "../src/core/bridge-tools.mjs";
 import { validateCollaborationMemberScope } from "../src/domain/work-run.mjs";
 import { deriveRootRecommendedCommands } from "../src/domain/model.mjs";
 import { McpStdioServer } from "../src/core/mcp-server.mjs";
+import { ProjectReader } from "../src/workbench/reader.mjs";
 
 function setup(t) {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-recipes-"));
@@ -260,7 +262,7 @@ test("native Teamwork chip preserves a large research plan with nested Boost, co
   const opened = await f.lead("collaborate", { action: "open", objective: nativePrompt, eventId: "native", cwd: f.project });
   const { taskId } = opened;
   assert.equal(opened.mode, "teamwork");
-  assert.equal(opened.route, "general");
+  assert.equal(opened.route, "research");
   assert.equal(opened.intake.requestedStrategy.teamSize, "large");
   assert.equal(opened.intake.requestedStrategy.boostScope, "substantive_tracks");
   assert.equal((await f.lead("collaborate", { action: "plan", objective: "[/teamwork](slashCommand;teamwork)" + suffix })).mode, "teamwork");
@@ -434,6 +436,139 @@ test("research route checks the decisive observation once and reopens only its d
   await deliver(byStep(author), taskId, author.stepId, 2,"audit2");
   const verified = await deliver(byStep(check),taskId,check.stepId,2,"rechecked");
   assert.deepEqual(verified.result.readySteps,[downstream.stepId]);
+});
+
+test("discovery releases two waves, revises challenged evidence and accepts the current proposal", async t => {
+  const f = setup(t);
+  const recordedObservation = "Only the first sampling window contains a complete sequence of readings.";
+  fs.writeFileSync(path.join(f.project, "state.md"), recordedObservation);
+  const objective = "Can missing timestamps make a stable sensor look as if it is drifting?";
+  for (const command of ["$throughline", String.raw`[/discover]\(slashCommand;discover)`]) {
+    const preview = await f.lead("collaborate", { action: "plan", objective: command + " " + objective });
+    assert.equal(preview.route, "discovery");
+    assert.equal(preview.state, "needs_approval");
+  }
+  const prompt = "/discover " + objective + " Inspect the prior work's mock checkpoint as a possible source of the discrepancy.";
+  const opened = await f.lead("create_task", { prompt, cwd: f.project, readRoots: ["."], writeRoots: ["."], autoWakeup: false });
+  const taskId = opened.task.id;
+  const plan = opened.collaboration;
+  assert.equal(plan.intake.originalPrompt, prompt);
+  assert.equal(plan.route, "discovery");
+  assert.deepEqual(plan.intake.permissions.writeRoots, []);
+  assert.equal(plan.mode, "teamwork");
+  assert.equal(plan.state, "needs_approval");
+  const scouts = ["prior-art", "anomalies", "mechanisms"];
+  const challengers = ["value-originality", "matched-alternatives", "cheap-disproof"];
+  assert.deepEqual(plan.plan.steps.map(step => step.stepId), [
+    ...scouts, "shortlist", ...challengers, "recommendation", "lead-check",
+  ]);
+  assert.ok(plan.plan.steps.every(step => step.writeRoots.length === 0));
+  assert.equal(plan.plan.collaboration.requestedStrategy.maxParallel, 3);
+  await f.lead("collaborate", { action: "plan", taskId, specification: { requireChecks: false } }, /requires observed checks/);
+  await f.lead("collaborate", { action: "start", taskId, eventId: "start" }, /needs_approval/);
+  const approved = await f.lead("collaborate", { action: "approve", taskId, eventId: "approve", approval: {
+    type: "existing_authorization", sourceRefs: [plan.intake.sourceRef],
+    successCriteria: ["Distinguish instrument drift from a change in when readings go missing"],
+  } });
+  assert.equal(approved.state, "ready");
+  const workers = new Map();
+  for (const role of approved.roleBriefs.filter(role => role.memberId !== "lead")) {
+    workers.set(role.stepId, await f.provision(taskId, role));
+  }
+  const { run } = await f.lead("collaborate", { action: "start", taskId, eventId: "start",
+    bindings: Object.fromEntries([...workers].map(([stepId, member]) => [stepId, { taskId: member.memberTaskId }])) });
+  assert.equal(new Set(run.members.map(member => member.conversationId)).size, 9);
+  assert.deepEqual(run.readySteps, scouts);
+  const worker = stepId => workers.get(stepId).worker;
+  const brief = async stepId => (await worker(stepId)("collaborate", { action: "brief", taskId, stepId })).step;
+  const submit = (stepId, version, extra, error) => deliver(
+    stepId === "lead-check" ? f.lead : worker(stepId), taskId, stepId, version, stepId + "-" + version, extra, error,
+  );
+  const check = { test: "Compare the observation windows in the source table", observed: "Only one window has complete readings" };
+
+  for (const stepId of scouts) {
+    assert.deepEqual((await brief(stepId)).inputs, []);
+    await submit(stepId, 1);
+  }
+  const shortlist = await brief("shortlist");
+  assert.deepEqual(shortlist.inputs.map(input => input.receipt.receiptId), scouts.map(stepId => stepId + "-1"));
+  await submit("shortlist", 1, {}, /check.test/);
+  assert.deepEqual((await submit("shortlist", 1, { check })).result.readySteps, challengers);
+  for (const stepId of challengers) {
+    assert.deepEqual((await brief(stepId)).inputs.map(input => input.receipt.receiptId), ["shortlist-1"]);
+    await submit(stepId, 1, { check });
+  }
+
+  const firstRecommendation = await submit("recommendation", 1, {
+    summary: "Measure drift in the full window before adding a missingness model.", check,
+  });
+  assert.deepEqual(firstRecommendation.result.readySteps, ["lead-check"]);
+  const review = await f.lead("collaborate", { action: "resume", taskId });
+  assert.equal(review.nextAction.step.inputs[0].receipt.receiptId, "recommendation-1");
+  assert.ok(review.nextAction.step.sourceInputs.some(input => input.receipt.receiptId === "matched-alternatives-1"));
+  const correction = await deliver(f.lead, taskId, "lead-check", 1, "reject-window", {
+    outcome: "counterexample", counterexample: {
+      stepId: "matched-alternatives", description: "The proposed comparison used different observation windows.",
+      evidenceRefs: ["table:windows"],
+    },
+  });
+  assert.deepEqual(correction.result.readySteps, ["matched-alternatives"]);
+  const reopened = (await f.lead("collaborate", { action: "resume", taskId })).run;
+  for (const step of reopened.steps.filter(item => item.version === 2)) assert.equal(step.receipt, null);
+  assert.deepEqual(reopened.steps.filter(step => step.version === 2).map(step => step.stepId), [
+    "matched-alternatives", "recommendation", "lead-check",
+  ]);
+  assert.equal((await deliver(worker("recommendation"), taskId, "recommendation", 1, "late-recommendation", { check })).result.staleForTransition, true);
+  await submit("matched-alternatives", 2, {
+    check: { test: "Compare methods over the same observation window", observed: "The corrected windows match" },
+  });
+  const proposal = {
+    decision: "probe", question: objective, reason: "Both mechanisms predict apparent drift on the recorded values.",
+    nextStep: "Apply the observed missingness pattern to complete readings from the same window.",
+    closestWork: "Source table and matched-window correction", difference: "Match the sampling window before masking.",
+    mechanism: "A change in sampling leaves unusually high readings.", rival: "The instrument baseline shifted.",
+    prediction: "Matched masking alone reproduces the apparent shift.", rivalPrediction: "Matched masking leaves a smaller shift.",
+    stopIf: "The observed missingness generates no apparent drift.", negativeValue: "Bound the size of the sampling artifact.",
+    alternatives: [{ idea: "Recalibrate the sensor", reason: "The cause of the measured shift is still uncertain." }],
+  };
+  const updated = await brief("recommendation");
+  assert.ok(updated.inputs.some(input => input.receipt.receiptId === "matched-alternatives-2"));
+  assert.ok(updated.inputs.some(input => input.receipt.receiptId === "cheap-disproof-1"));
+  assert.ok(updated.inputs.every(input => input.receipt.receiptId !== "matched-alternatives-1"));
+  await submit("recommendation", 2, { check: { ...check, proposal }, evidenceRefs: ["document:state.md"] });
+  const resumed = await f.connect("lead")("collaborate", { action: "resume", taskId });
+  assert.equal(resumed.nextAction.action, "lead_check");
+  const recommendation = resumed.nextAction.step.inputs[0].receipt;
+  assert.equal(recommendation.receiptId, "recommendation-2");
+  assert.deepEqual(recommendation.check.proposal, proposal);
+  assert.ok(recommendation.check.inputs.some(input =>
+    input.stepId === "matched-alternatives" && input.stepVersion === 2 && input.receiptId === "matched-alternatives-2"));
+  await submit("lead-check", 2, { check });
+  const awaiting = await f.lead("collaborate", { action: "status", taskId });
+  assert.equal(awaiting.state, "awaiting_acceptance");
+  const accepted = await f.lead("accept_task_delivery", {
+    taskId, runId: taskId, runVersion: awaiting.run.version, eventId: "accept",
+    requirementEvidence: awaiting.run.requirements.map(requirement => ({
+      requirementId: requirement.requirementId, stepId: "lead-check", stepVersion: 2, receiptId: "lead-check-2",
+      evidenceRefs: ["artifact:lead-check-2"],
+    })),
+  });
+  assert.equal(accepted.result.status, "completed");
+
+  const bench = new ProjectReader(f.project, { bridgeDb: path.join(f.project, "bridge.sqlite") });
+  const storedRun = bench.task(taskId).workRun;
+  const program = fs.readFileSync(new URL("../src/workbench/public/app.js", import.meta.url), "utf8");
+  const browser = vm.createContext({
+    location: { origin: "http://127.0.0.1", pathname: "/", hash: "" },
+    sessionStorage: { getItem: () => "" }, storedRun, snapshot: bench.snapshot(),
+  });
+  vm.runInContext(program.split("document.addEventListener('click',async event=>{")[0], browser);
+  const rendered = vm.runInContext("state.snapshot = snapshot; proposalMarkup(storedRun)", browser);
+  assert.match(rendered, /Run a small test/);
+  assert.ok(rendered.includes(proposal.nextStep));
+  assert.match(rendered, /data-kind="document" data-id="state\.md"/);
+  assert.equal(bench.source(new URLSearchParams({ kind: "document", id: "state.md" })).text, recordedObservation);
+  assert.match(rendered, /Lead review recorded/);
 });
 
 test("parent-aware creation inherits restrictions before a child can reserve a path", async t => {

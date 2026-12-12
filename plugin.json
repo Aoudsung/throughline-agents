@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "throughline-agents",
-  "version": "1.8.0",
-  "description": "Throughline coordinates long-running work across agents and sessions, from research and engineering to writing and project decisions.",
+  "version": "1.9.0",
+  "description": "Throughline helps research teams use multiple agents to find open questions, challenge prior results and design experiments that distinguish competing explanations.",
   "author": {
     "name": "Aoudsung"
   },
@@ -18,22 +18,21 @@
     "multi-agent",
     "throughline",
     "collaboration",
-    "engineering",
-    "writing"
+    "scientific-discovery",
+    "hypothesis-testing"
   ],
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "Throughline · 主线",
-        "shortDescription": "Keep one goal in view across agents and sessions",
-        "longDescription": "Coordinate assignments, decisions and evidence in Throughline Workspace. Choose a domain for the project and combine Boost, Swarm or Teamwork with the tools available to your team.",
+        "shortDescription": "Discover research questions worth testing together",
+        "longDescription": "Start with an observation or field of study. Agents investigate prior work, anomalies and rival mechanisms, then use evidence and low-cost tests to develop a research proposal.",
         "developerName": "Aoudsung",
         "category": "Productivity",
         "defaultPrompt": [
-          "Use $throughline to pick up this project and finish the next useful deliverable.",
-          "Use $throughline-engineering to reproduce and fix this problem.",
-          "Use $throughline-writing to review this draft for its intended readers.",
-          "Use $throughline-research to test the strongest competing explanation."
+          "Use $throughline to turn this unexplained result into a research proposal. Check how we can improve on the closest work.",
+          "Use $throughline to find an assumption we can relax and derive a prediction that distinguishes two mechanisms.",
+          "Use $throughline-research to check the proposed mechanism against a simpler explanation at the same budget."
         ]
       }
     }

@@ -49,15 +49,19 @@ test('domain defaults specialize Teamwork while explicit routes and other modes 
 test('CLI previews use the selected workspace, create no DB and ignore parent defaults',t=>{
   const parent=workspace(t), project=path.join(parent,'app');
   fs.mkdirSync(project);
-  configure(parent,'writing');
-  assert.equal(readProjectDomain(project),null);
+  configure(parent,'invalid');
   const cli=fileURLToPath(new URL('../scripts/collaboration.mjs',import.meta.url));
+  function plan() {
+    return JSON.parse(execFileSync(process.execPath,[cli,'--project',project,'plan','--json',JSON.stringify({objective})],
+      {env:{...process.env,AGENT_BRIDGE_PROJECT:parent,CODEX_THREAD_ID:'synthetic-lead',BRIDGE_TOOL_PROFILE:'lead'}}));
+  }
+  assert.equal(plan().route,'research');
+  assert.deepEqual(fs.readdirSync(project),[]);
   for (const domain of domains) {
     configure(project,domain);
-    const out=execFileSync(process.execPath,[cli,'--project',project,'plan','--json',JSON.stringify({objective})],
-      {env:{...process.env,AGENT_BRIDGE_PROJECT:parent,CODEX_THREAD_ID:'synthetic-lead',BRIDGE_TOOL_PROFILE:'lead'}});
-    assert.equal(JSON.parse(out).route,domain);
+    assert.equal(plan().route,'research');
     assert.deepEqual(fs.readdirSync(project),['.throughline']);
+    assert.equal(fs.readFileSync(path.join(project,'.throughline/domain.json'),'utf8'),JSON.stringify({domain}));
   }
 });
 
@@ -79,29 +83,23 @@ test('malformed settings and links fail closed, never read from a parent',t=>{
   assert.throws(()=>readProjectDomain(project),/Unsafe/);
 });
 
-test('project policy controls intake, and task domain survives later changes',t=>{
+test('legacy project profiles and caller metadata cannot relax research execution intake',t=>{
   const p=workspace(t),db=database(t,p);
   const create=(overrides={})=>db.createTask({fromAgent:'codex', assignedTo:'codex',cwd:p,
     title:'A scoped check',prompt:'Verify a mock checkpoint',permissions:{readRoots:['.'],writeRoots:[]},
     metadata:{taskKind:'verification',domain:'engineering'},...overrides});
   assert.throws(()=>create(),/mock checkpoint/);
-  configure(p,'research');
-  assert.throws(()=>create(),/mock checkpoint/);
-  for(const domain of ['writing','engineering','general']){
+  for(const domain of domains){
     configure(p,domain);
-    const task=create();
-    assert.equal(task.metadata.domain,domain);
-    configure(p,'research');
-    assert.equal(db.getTaskById(task.id).metadata.domain,domain);
+    assert.throws(()=>create(),/mock checkpoint/);
+    assert.throws(()=>create({prompt:'Verify the recorded checkpoint'}),/bind explicitly to paper claim/);
+    const task=create({prompt:'Verify the recorded checkpoint for C1'});
+    assert.equal(task.metadata.domain,'research');
+    assert.equal(fs.readFileSync(path.join(p,'.throughline/domain.json'),'utf8'),JSON.stringify({domain}));
   }
-  configure(p,'engineering');
-  db.engine.syncPolicy({controlsText:'require_claim_binding: true'});
-  assert.throws(()=>create(),/claim/);
-  db.engine.syncPolicy({controlsText:'forbid_synthetic_fallbacks: true'});
-  assert.throws(()=>create(),/mock checkpoint/);
 });
 
-test('two clients sharing a Bridge keep their project defaults separate across resume',async t=>{
+test('clients sharing a Bridge use research defaults and resume recorded work after a profile change',async t=>{
   const a=workspace(t),b=workspace(t),db=database(t,a);
   configure(a,'writing');configure(b,'engineering');
   function connect(project,profile) {
@@ -110,14 +108,14 @@ test('two clients sharing a Bridge keep their project defaults separate across r
     return (args)=>server.tools.get('bridge_collaborate').handler(args);
   }
   const first=connect(a,'compact'),second=connect(b,'lead');
-  assert.equal((await first({action:'plan',objective})).route,'writing');
-  assert.equal((await second({action:'plan',objective})).route,'engineering');
-  const opened=await first({action:'open',objective,cwd:a,eventId:'one'});
-  assert.equal(opened.route,'writing');
-  configure(a,'research');
   assert.equal((await first({action:'plan',objective})).route,'research');
-  assert.equal((await second({action:'plan',objective})).route,'engineering');
+  assert.equal((await second({action:'plan',objective})).route,'research');
+  const opened=await first({action:'open',objective,cwd:a,eventId:'one'});
+  assert.equal(opened.route,'research');
+  configure(a,'invalid');
+  assert.throws(()=>first({action:'plan',objective}),/domain.json/);
+  assert.equal((await second({action:'plan',objective})).route,'research');
   const resumed=await first({action:'resume',taskId:opened.taskId});
-  assert.equal(db.getTaskById(opened.taskId).metadata.domain,'writing');
-  assert.equal(resumed.route,'writing');
+  assert.equal(db.getTaskById(opened.taskId).metadata.domain,'research');
+  assert.equal(resumed.route,'research');
 });

@@ -22,9 +22,9 @@ Grounding: {GitHub repo or uploaded bundle `BUNDLE_MANIFEST.md`; key files: `src
 
 {Paragraph 1 — Research Object & Invariants: core mathematical/information-theoretic description of system O and unbroken causal loop + essential constraints.}
 
-{Paragraph 2 — Structural Paradox: theoretical or empirical anomalies from grounded real benchmarks/trajectories showing where current operators fail (no fallback patches).}
+{Paragraph 2 — Starting Evidence: closest prior result and its conditions, or an anomaly grounded in a derivation or real benchmark. Identify the consequential question it leaves open.}
 
-{Paragraph 3 — First-Principles Inquiry: ask one deep unifying question on representation/operator/dynamics; let Web Pro derive at full depth.}
+{Paragraph 3 — First-Principles Inquiry: ask what mechanism can address the open question, where it differs from the strongest rival and what a feasible check could distinguish.}
 ```
 
 **Post-reply:** `Astra` / Lead formalizes `Pro`'s prose into equations, code specs, and claim records in SQLite, then dispatches blind falsification (`Astra` only).
@@ -38,17 +38,17 @@ Target: Proposal Material 1 (immutable version/revision) | Track: {formal_falsif
 Deliverable scope: {bounded review question & independence requirement}
 Required checks:
 1. Object consistency across prose claims, equations, and code (exact variable/path locus).
-2. Adversarial <5% tail/degeneracy/leakage hunt & destructive deletion test.
-3. Closest de-jargonized predecessor check (UNOBSERVED if absent from packet).
-4. Findings formatted as: [Blocker | Suggestion] Location -> Trigger -> Consequence -> Smallest internal repair.
+2. Check consequential boundary cases, degeneracy, leakage and whether the claimed mechanism requires each component.
+3. Identify the closest predecessor in the authorized sources. Cite its exact result and conditions. State the overlap, what remains open and a consequence to check. Mark absent evidence UNOBSERVED.
+4. For each finding give its location, trigger, and consequence for the claim. For a decisive flaw give a repair or a different prediction worth testing on the original question.
 ```
 
 ## 3. Panoramic Cross-Domain / Literature / Log Delta (`gemini_panoramic`)
 
-Assemble raw primary papers, module trees, or logs via `research_context(..., recipient_profile="gemini_panoramic", role="brainstormer", stance="abductive_pioneer")` (or `role="researcher"` for SOTA collision), dispatched to Gemini `Carbon` / `Argon` via Antigravity only:
+Assemble raw primary papers, module trees, or logs via `research_context(..., recipient_profile="gemini_panoramic", role="brainstormer", stance="abductive_pioneer")` (or `role="researcher"` for a prior-work comparison), dispatched to Gemini `Carbon` / `Argon` via Antigravity only:
 
 ```markdown
-Question: {SOTA shared-assumption audit | Stage-2 operator collision | cross-domain transfer | whole-log failure trace}
+Question: {limits of the closest result | equivalent operators and unresolved differences | cross-domain transfer | whole-log failure trace}
 Requirements:
 - Anchor every factual statement to exact paper section/equation, `file:line`, or log timestamp; mark absent facts `UNOBSERVED`.
 - For cross-domain ideas, state the complete Five-Tuple Isomorphism (state mapping, runtime signal observability, transferred operator, broken assumption + adaptation, falsifiable prediction).
@@ -69,5 +69,5 @@ Return Receipt: status (complete|partial|blocked), diff scope, exact commands + 
 ## 5. Multi-Round Follow-up & Format Repair
 
 - Before new delegation or stage transitions, call `bridge_plan_dispatch` against `.agent-bridge/collaborators.json` to select model, channel, and task-scoped `Luna` effort; when `fork_turns="none"`, always include complete materials, active constraints, and write boundaries.
-- Follow-ups send **delta only**: `Continue {task/cursor}`, `Current revision`, `Epistemic delta / new question`, `Evidence pointers` (keep Antigravity/PI history concise; preserve pinned PI retry/compaction settings). After 2 zero-delta turns, switch to a discriminative real-benchmark probe or two-branch fork.
+- Follow-ups send `Continue {task/cursor}`, `Current revision`, `New finding or question` and `Evidence pointers`. Keep Antigravity and PI history concise and preserve pinned PI retry and compaction settings. If discussion repeats, change the observation or develop a replacement hypothesis and run a feasible authorized check.
 - If an output violates a required JSON/schema contract, resend the schema and minimal valid example naming only the violated field/type—never echo the broken output in full.

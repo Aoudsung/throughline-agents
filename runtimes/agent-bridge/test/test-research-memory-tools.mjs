@@ -127,7 +127,7 @@ test('recipient_profile supports pro_macro clutter filtering and gemini_panorami
   assert.equal(roleCtx.manifest.stance, 'deductive_auditor');
   assert.ok(roleCtx.text.includes('=== Role & Stance Contract ==='));
   assert.ok(roleCtx.text.includes('=== JIT Recency Check ==='));
-  assert.ok(roleCtx.text.includes('<5% truncation OFF'));
+  assert.ok(roleCtx.text.includes('retain the question'));
 });
 
 test('BRIDGE_TOOL_PROFILE prunes worker and exec_only schemas while keeping compressed lead schema compact', t => {

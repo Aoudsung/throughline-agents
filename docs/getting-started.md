@@ -1,6 +1,6 @@
 # Start your first Throughline project
 
-Open a project in Codex and describe a deliverable. [Choose a project type](throughline.md) to specialize the work for engineering, writing, research or general coordination.
+Open a research project in Codex and describe a phenomenon, a hard assumption or a gap in a result. [Throughline](throughline.md) helps a team turn that starting point into a testable proposal.
 
 ## Install once in your project
 
@@ -20,9 +20,9 @@ python3 setup.py install --project /path/to/my-project
 
 Open that project in Codex. Approve project trust or reload the host if it asks, then invoke `$throughline` in a conversation or select it in the skill picker.
 
-The bundle installs the primary skill, four domain skills, Boost, Swarm, Teamwork and the compatibility skill. The runtime is optional. Each installed project includes `.agents/skills/throughline/scripts/throughline.py` for command-line use without the checkout.
+The bundle installs the discovery and research skills, Boost, Swarm, Teamwork and the compatibility skill. The runtime is optional. Each installed project includes `.agents/skills/throughline/scripts/throughline.py` for command-line use without the checkout.
 
-Choose **Settings → Project type** in the live workspace, or run `python3 setup.py domain --project /path/to/my-project --set research` for a research project. Use `engineering`, `writing` or `general` for other work. The research onboarding examples below are specific to research.
+Try `$throughline Compare the most promising explanations for this anomaly. Which first experiment would separate them?` To preview how the team would investigate without running agents, use `python3 setup.py discover --project /path/to/my-project "Can the reported result survive weaker assumptions?"` from the full checkout.
 
 ## Updating a workspace
 
@@ -46,12 +46,12 @@ The installer retains the project's runtime selection. Changed managed files are
 Start with a question and whatever context you already have:
 
 ```text
-Use $codex-research-orchestrator to investigate whether retrieval can
+Use $throughline to investigate whether retrieval can
 reduce factual errors in our support assistant. Start from the notes
 in this project and help me identify the key question.
 ```
 
-Codex reads relevant materials, preserves your original request, and creates minimal research records when needed. It asks only about gaps that affect the scientific question, deliverable, resources, or permissions. You can add constraints in ordinary language, such as “Use public sources only” or “Do not run experiments yet.”
+Codex reads relevant materials, preserves your original request, and uses existing research records where available. It asks only about gaps that affect the scientific question, deliverable, resources, or permissions. You can add constraints in ordinary language, such as “Use public sources only” or “Do not run experiments yet.”
 
 The work stays centered on the question: what is uncertain, what evidence could change the judgment, and what follows from that evidence. Methods and candidate claims can change. Your confirmed requirements stay authoritative.
 
@@ -60,7 +60,7 @@ The work stays centered on the question: what is uncertain, what evidence could 
 For a visual workspace, ask Codex to open this project's collaboration workbench. With the complete bundle and Node.js 24+, it can show the recorded task flow, original messages, evidence, and source status, and expose explicit task and messaging controls. See the [workbench guide](workbench.md) for the demo and pause/resume behavior.
 
 ```text
-Use $codex-research-orchestrator to continue this project's research.
+Use $throughline-research to continue this project's research.
 ```
 
 Codex uses the current records, checks pauses and pending work, and continues the next authorized action. Existing research keeps its own entry points; it is not replaced with a new project.
@@ -68,7 +68,7 @@ Codex uses the current records, checks pauses and pending work, and continues th
 For a short update:
 
 ```text
-Use $codex-research-orchestrator to show the current conclusion,
+Use $throughline-research to show the current conclusion,
 the evidence behind it, and the next step.
 ```
 
@@ -79,7 +79,7 @@ The project records let another session resume without replaying the full conver
 You can keep working with Codex alone. When a partner would help, name the peers and the job:
 
 ```text
-Use $codex-research-orchestrator to help connect Claude Code to this
+Use $throughline-research to help connect Claude Code to this
 project so we can investigate separate explanations and compare them.
 ```
 
@@ -94,7 +94,7 @@ Codex checks the tools available in the current session before using them. See [
 Tell Codex what happened:
 
 ```text
-Use $codex-research-orchestrator to check this project's setup and
+Use $throughline-research to check this project's setup and
 fix the issue preventing me from starting.
 ```
 

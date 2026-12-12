@@ -1,6 +1,8 @@
 # Throughline Bridge
 
-An optional local MCP runtime for autonomous, reciprocal information exchange and task collaboration among **Claude Code, Antigravity, and Codex**.
+A local MCP runtime for multi-agent research with **Claude Code, Antigravity, and Codex**.
+
+Preview a scientific discovery workflow with `node scripts/collaboration.mjs discover "What prior assumption can we relax?"`. A connected Lead can use `bridge_collaborate` with an objective beginning with `/discover` to open the corresponding read-only team request. [Discovery guide](https://github.com/Aoudsung/throughline-agents/blob/main/skills/throughline/references/discovery.md)
 
 Three backend adapters share one durable message and task store. Participants can request work, ask questions, return artifacts, exchange focused feedback, and continue the same authorized task with less manual relay.
 
@@ -83,8 +85,7 @@ responsible agent, wait condition, next action, artifacts and the event reason c
 
 The canonical runtime generates its release manifest and synchronizes installed
 and publication copies with `scripts/sync-release.py`. Runtime status reports the
-loaded release and actual database schema. This revision received syntax checks;
-unit tests and synthetic provider notifications were not run.
+loaded release and actual database schema.
 
 ## Verify the runtime
 

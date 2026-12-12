@@ -1,8 +1,8 @@
 {
   "name": "@aoudsung/throughline-bridge",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
-  "description": "Throughline Bridge, a local MCP collaboration runtime for Codex, Claude Code and Antigravity",
+  "description": "Throughline Bridge, a local MCP research collaboration runtime for Codex, Claude Code and Antigravity",
   "type": "module",
   "license": "MIT",
   "engines": {

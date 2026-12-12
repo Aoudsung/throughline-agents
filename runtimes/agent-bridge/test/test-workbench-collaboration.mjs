@@ -143,6 +143,45 @@ test("Workbench creates a durable exact Teamwork intake, capability-binds a host
   assert.match(vm.runInContext("collaborationBoardMarkup({board})", context), /&lt;&lt;b&gt;&gt;/);
 });
 
+test("Workbench discovery prompt saves a read-only nine-step request awaiting Lead approval", async t => {
+  environment(t);
+  const project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "workbench-discovery-")));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const app = await createWorkbench({ project });
+  t.after(() => app.close());
+  const [program, snapshot] = await Promise.all([request(app, "/app.js"), request(app, "/api/snapshot")]);
+  const browser = vm.createContext({
+    location: { origin: app.origin, pathname: "/", hash: "" }, sessionStorage: { getItem: () => "" },
+    snapshot: snapshot.body,
+    form: { field: "Estuary monitoring", bottleneck: "Can data gaps mimic drift?", focus: "gap",
+      sources: "primary-notes.md", constraints: "One day of observation", disproof: "Masked samples remain stable" },
+  });
+  vm.runInContext(program.text.split("document.addEventListener('click',async event=>{")[0], browser);
+  assert.match(vm.runInContext("projectStory(snapshot)", browser), /data-action="discover"/);
+  assert.match(vm.runInContext("starterMarkup()", browser), /Improve an existing method.*Explain an unexpected result.*Design a decisive test/s);
+  const payload = vm.runInContext("discoveryRequest(form)", browser);
+  assert.match(payload.prompt, /^\/discover /);
+  for (const value of [browser.form.bottleneck, browser.form.sources, browser.form.constraints, browser.form.disproof]) {
+    assert.ok(payload.prompt.includes(value));
+  }
+  assert.match(payload.prompt, /closest prior work/);
+  assert.match(payload.prompt, /cheap read-only check.*informative next experiment/);
+  const saved = await request(app, "/api/tasks", payload);
+  assert.equal(saved.status, 201, JSON.stringify(saved));
+  assert.equal(saved.body.collaboration.route, "discovery");
+  assert.equal(saved.body.collaboration.phase, "awaiting_lead");
+  assert.deepEqual(saved.body.collaboration.scope.writeRoots, []);
+  const taskId = saved.body.task.id;
+  const staged = (await request(app, "/api/tasks/" + taskId)).body;
+  assert.equal(staged.workRun, null);
+  assert.equal((await request(app, "/api/source?kind=task&field=prompt&id=" + taskId)).body.text, payload.prompt);
+  const lead = session(t, path.join(project, ".agent-bridge/bridge.sqlite"), "discovery-lead");
+  const claimed = await lead("collaborate", { action: "claim_lead", taskId, eventId: "claim", claimKey: staged.collaboration.claimKey });
+  assert.equal(claimed.state, "needs_approval");
+  assert.equal(claimed.plan.steps.length, 9);
+  await lead("collaborate", { action: "start", taskId, eventId: "start" }, /needs_approval/);
+});
+
 test("Workbench mirrors the host resume decision without exposing transport identifiers", async t => {
   environment(t);
   const project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "workbench-resume-")));

@@ -107,6 +107,12 @@ function requireOriginLead(task, actor, intake) {
 export function captureCollaborationIntake(engine, task, actor, { mode = "auto", permissions = task.permissions, opening = null, unassigned = false, claimKey = null } = {}) {
   if (!task.metadata?.workflow) throw new Error("Collaboration requires workflow protocol 2");
   const previous = latest(engine, task, "collaboration_intake");
+  const parsed = previous || parseCollaborationIntent(task.prompt, mode);
+  // A discovery plan only inspects sources. Do not pass a caller's default
+  // write scope through to future child assignments or replay checks.
+  if (parsed.route === "discovery") {
+    permissions = { ...permissions, writeRoots: [] };
+  }
   if (unassigned) {
     if (!claimKey || actor || !task.metadata.coordinationOnly || task.from_agent !== task.assigned_to || session(task) || previous) {
       throw new Error("An unassigned collaboration intake must be a fresh coordination-only task");
@@ -127,9 +133,8 @@ export function captureCollaborationIntake(engine, task, actor, { mode = "auto",
     if (hash(permissions ?? {}) !== hash(previous.permissions)) throw new Error("The collaboration intake scope changed. Use a new task for newly authorized scope.");
     return previous;
   }
-  const intent = parseCollaborationIntent(task.prompt, mode);
   const intake = {
-    ...intent, leadSessionId: actor?.actorSessionId ?? null, permissions: structuredClone(permissions ?? {}),
+    ...parsed, leadSessionId: actor?.actorSessionId ?? null, permissions: structuredClone(permissions ?? {}),
     sourceRef: `task:${task.id}:original-request`, contractVersion: task.metadata.workflow.contract.version,
   };
   record(engine, task, "collaboration_intake", "original", intake, intake);

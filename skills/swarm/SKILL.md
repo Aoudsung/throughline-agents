@@ -1,20 +1,22 @@
 ---
 name: swarm
-description: Combine independently useful findings or deliverables into one verified result. Use for explicit Swarm requests or genuinely parallel questions with distinct sources, tests or ownership.
+description: Combine independent research investigations into one evidence-backed judgment. Use for explicit Swarm requests or parallel questions about prior work, anomalies, mechanisms and competing explanations.
 license: MIT
 metadata:
-  version: "1.8.0"
+  version: "1.9.0"
 ---
 
 # Swarm
 
-Start by naming the integrated result the user needs. Split only where two owners can produce independently checkable work now. A single unresolved prerequisite goes to one owner first. If an explicit Swarm has no honest split, explain the dependency and advance the prerequisite within scope.
+Name the scientific decision that the combined evidence should inform. Split only where two owners can produce independently checkable findings now. A single unresolved prerequisite goes to one owner first. If an explicit Swarm has no honest split, explain the dependency and advance the prerequisite within scope.
 
 ## Divide by evidence and output
 
 For each track, name its distinct question, source or artifact, return value and acceptance check. Fix shared definitions, units, versions, budgets and interfaces once. Give each writable path one owner. A useful two-track split for a claimed speedup is to reconstruct the timing denominator and independently reproduce baseline parity. Two general reviews of the same trace would leave both assumptions unchecked.
 
-Start ready work up to the actual concurrency limit. Use `mode: "boost"` on a track whose result needs early independent challenge. The challenge can begin as soon as its candidate arrives. If the user requires Boost throughout, apply it to every substantive assignment including integration. Preserve separate first readings when independence matters.
+For proposal discovery, separate a search for the closest published result from a fresh reading of unexplained observations. Ask what remains unresolved where those findings meet. Give readers primary materials without the Lead's ranking. Freeze initial findings before sharing assessments. [Throughline discovery](../throughline/SKILL.md) already schedules these readings when using the full discovery route.
+
+Start ready work up to the actual concurrency limit. Use `mode: "boost"` on a track whose result needs early independent challenge. The challenge can begin as soon as its candidate arrives. If the user requires Boost throughout, apply it to every substantive assignment including integration.
 
 ## Use findings as they arrive
 
@@ -24,6 +26,6 @@ Start ready work up to the actual concurrency limit. Use `mode: "boost"` on a tr
 
 ## Integrate once
 
-The integrator reads the current author receipts as well as the reviews. Reconcile incompatible assumptions, join the artifacts and run the cross-track check. A majority vote cannot resolve mismatched evidence. If a conflict survives, give the competing predictions and the smallest missing observation. Deliver one conclusion with its evidence and boundaries.
+The integrator reads the current author receipts as well as the reviews. Reconcile incompatible assumptions, join the artifacts and run the cross-track check. Test competing predictions with the cheapest authorized observation available now. If one explanation fails, ask what mechanism could account for both tracks' evidence and how to test it. Deliver the strongest supported conclusion and the next useful move.
 
 Use [the shared handoff protocol](../codex-research-orchestrator/references/work-modes.md) for the session-bound Bridge. Plan `mode: "swarm"` with independent `tracks`, an explicit `integration` when its output needs a custom contract, `maxParallel` and `requireChecks: true`. Workers read `brief`; the Lead handles `resume`. Use `bridge_inbox` board actions on compact MCP and `bridge_work_board` on the full profile. A message conveys context. A versioned receipt advances work.

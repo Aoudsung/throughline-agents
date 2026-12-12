@@ -1,4 +1,4 @@
-# Research Methods, SOTA Collision & Verification Ladder
+# Research methods and verification
 
 Select the validation strategy matched to the study (theoretical proof, computational derivation, empirical/causal design, reproduction, or primary-source critique).
 
@@ -9,14 +9,11 @@ Anchor key claims in the form:
 
 Ensure prose claims, mathematical objective, and code compute the **exact same object `O`**—do not silently swap in a convenient proxy.
 
-## 2. Two-Stage Adversarial SOTA Collision
+## 2. Develop contributions from prior work
 
-- **Stage-0 Frontier Blind-Spot Check (before ideation):** Inspect the strongest recent primary papers (last 12–18 months) to extract their shared unspoken assumption and where it breaks; aim construction directly at that ceiling.
-- **Stage-2 De-jargonized Operator Collision (after invention):** Strip coined names and search adjacent literatures by pure mathematical operator/objective structure to ensure genuine novelty.
-- **Three Valid Breakthrough Criteria (matched compute & information budget):**
-  1. *Unifying generalization:* existing SOTA reduces to a special/degenerate case of `M`.
-  2. *Assumption relaxation:* `M` holds where SOTA degrades because a hidden premise fails.
-  3. *Structural Pareto replacement:* `M` matches/beats SOTA while dropping an expensive stage, oracle signal, or compute bottleneck.
+- Read the closest primary papers, proofs or implementations, including foundational results that still govern the question. Cite the exact result and its conditions. If a result relies on an assumption the target setting violates, find a case where relaxing it would matter.
+- Describe the proposed operation and objective in established terms, then search adjacent fields for equivalents. Credit established results. Use overlap to locate a consequential difference, such as a new boundary, a different prediction or better performance under matched conditions. A search with no match leaves priority unresolved.
+- Test the claimed difference against the strongest available rival under matched information, compute and measurement. A generalization, an assumption relaxation or a cheaper operator can be valuable if the difference changes a scientific conclusion or practical decision.
 
 ## 3. Cross-Domain Five-Tuple Isomorphism
 
@@ -27,11 +24,11 @@ Reject surface metaphors. Any cross-domain mechanism transfer must verify all fi
 4. Which source assumption fails in target `O` and the adaptation fixing it;
 5. One falsifiable behavioral prediction separating it from native baselines.
 
-## 4. Endogenous Repair, Coupling Razor & Escape Law
+## 4. Repair or replace a mechanism
 
 - **First-principles endogenous priority (`intake.mjs` enforced):** Repair inside the core mathematical formulation and representation directly. Forbid fallback wrappers, heuristic gates, staged releases, or calibration/certification layers bolted around a weak operator.
-- **Destructive Deletion Test:** Reject uncoupled pipeline stacking (`L = L1 + λ2 L2 + λ3 L3`). Every non-baseline piece must prove mathematical coupling with the core operator and produce **qualitative failure** if deleted.
-- **Two-Patch Escape:** Exceeding two local patches without simplifying the core explanation mandates freezing edits and reframing (`Web Pro` / `Carbon`).
+- If a claim depends on a component, derive what removing it would change and check that prediction under the claim's conditions. A small or absent change can narrow the claim or simplify the proposal.
+- When a check undermines the explanation, retain the question and use the failure conditions to derive a simpler repair or a replacement with a different prediction. Run a feasible, authorized check. Seek a fresh specialist reading if the unresolved premise warrants it.
 
 ## 5. Real-Benchmark Discipline & Unified Verification
 
@@ -39,7 +36,7 @@ Reject surface metaphors. Any cross-domain mechanism transfer must verify all fi
 - **Core + Baseline together before formal runs:** Finish implementing both the core method and baselines completely before launching unified formal experiment suites; cut unnecessary local unit-test scaffolding and redundant pre-checks.
 - **Claim-bound runs & self-only ablations (`CLAIM_BINDING_REQUIRED`):** Bind every experiment and ablation to explicit paper claims (`C1`/`C2`...); ablations isolate only our own proposed components without modifying external baselines.
 
-## 6. Multi-Round Cognitive Displacement
+## 6. Carry evidence into the next proposal
 
-- **Rule-out tombstones:** Record dead routes in SQLite (`research_record`) and checkpoints as `<=40`-word tombstones with evidence IDs so peers never reinvent falsified mechanisms under new labels.
-- **Controlled hypothesis forks:** When multi-round evidence hinges on a scale-dependent trade-off, keep both bounded hypotheses alive with an explicit discriminative experiment rather than forcing premature consensus.
+- Record the tested scope, assumptions, result and evidence IDs. Preserve what a valid null result bounds, what an inconclusive check leaves open and what a protocol failure makes uninterpretable. Reconsider a refuted mechanism when a changed premise or new observation bears on it.
+- If the original question remains open, derive a credible replacement and specify an observation where it differs from the prevailing account. If several hypotheses remain viable, compare their predictions with a discriminating check.

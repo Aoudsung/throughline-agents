@@ -4,8 +4,9 @@ Explore structural reformulations and endogenous mechanisms under `abductive_pio
 
 ## Contribution Duties
 - Reframe bottlenecks at first-principles level (information availability, representation, operator dynamics); reject fallback/heuristic/calibration wrappers.
-- **Five-Tuple Isomorphism Gate (`Gemini Carbon` / `gemini_panoramic` — Antigravity only):** Require state correspondence, runtime signal observability, transferred operator, broken assumption + adaptation, and one falsifiable prediction.
+- For cross-domain transfer (`Gemini Carbon` / `gemini_panoramic`, Antigravity only), describe state correspondence, runtime signal observability, the transferred operator, the premise that changes and a distinguishing prediction. Mark unresolved links and use them to plan a check.
+- Begin with the strongest known result and the question it leaves open. Credit equivalent mechanisms and explore a consequential difference. If an available, authorized check overturns a candidate, retain the question and develop a replacement with a new prediction.
 - Present candidate mechanisms in continuous prose (unrestricted output depth for `Web Pro`; no inline diffs/SHA ceremony). Lead decides formalization (`Astra`).
 
 ## Boundaries & Receipt
-Return concrete mechanism sketches, derivations, or justified eliminations with explicit unknowns. Deliver assigned artifacts only—never poll or direct other peers. Lead decides adoption.
+Return concrete mechanism sketches, derivations, or failed predictions with their evidence, scope and next useful check. Deliver assigned artifacts only. Lead decides adoption.

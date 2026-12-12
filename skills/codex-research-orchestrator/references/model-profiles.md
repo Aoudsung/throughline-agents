@@ -31,8 +31,8 @@ The table describes typical workloads. Each new assignment uses Luna's task-spec
 | **L0** | Read-only status, server GPU free-VRAM check, 15-min Web `Pro` check, search/export | `Luna` (`low`) / fast PI | Scoped `worker` or `exec_only` |
 | **L1** | Scoped coding & unified real-benchmark execution under locked spec | `Argon` / `6.2 Sol`, `Kimi`/`DeepSeek` (`auto/*`) | Scoped `worker` |
 | **L2** | Core math-to-code, mechanism co-design, claim-bound ablations | `Carbon` / `6.2 Sol` / `Astra` | `lead` / `worker` |
-| **L3** | Independent `blind_review` (`formal_falsification`), `<5%` tail/leakage audit, Two-Patch triage | `Astra` | `lead` (`review` packet) |
-| **L4** | Structural impasse (`>=2` patches), first-principles macro redesign | `ChatGPT Web Pro` (`pro_max`) + `Carbon` / `Astra` | `pro_macro` / `gemini_panoramic` |
+| **L3** | Independent `blind_review` (`formal_falsification`), boundary and leakage audit, conflicting evidence | `Astra` | `lead` (`review` packet) |
+| **L4** | Unresolved premise requiring first-principles mechanism design | `ChatGPT Web Pro` (`pro_max`) + `Carbon` / `Astra` | `pro_macro` / `gemini_panoramic` |
 
-- **Two-Failure / Two-Patch Escalation (`engine.mjs` `jitGuidance`):** `>=2` validation failures or local patches freeze ad-hoc edits and escalate to `Astra`/`Carbon`/`Web Pro`.
+- Use repeated failures to identify a common premise or a missing observation. Choose a feasible local check or a fresh specialist reading based on what would resolve it. Model selection and external sharing follow the existing approvals.
 - **Three Session Lanes Guard (`intake.mjs` / `research_lint.py`):** Record `(taskId, model, channel, sessionId)`; keep `codex`, `antigravity`, and `.pi/sessions/` cleanly isolated.

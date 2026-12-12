@@ -14,7 +14,7 @@
 | 验收 | `bridge_deliver(action="accept")` | `bridge_accept_task_delivery` |
 
 1. **主控接题。** 调用 `open`，带上题面原文 `objective`、`mode`、`eventId` 和授权范围。用返回的根 `taskId` 及新 `eventId` 执行 `plan`。同一次调用重试时键与参数保持不变。旧运行直接 `resume`。
-2. **把验收条件落实到工作。** 新版技能使用 `specification.requireChecks: true`。Boost 按实际目标选 `route`，打磨方案用 `improvement`、查因用 `investigation`、交付代码修复用 `coding`。Swarm 的 `tracks` 彼此独立，可把高风险分支标为 `mode: "boost"` 提前复核。Teamwork 用 `milestones` 的 `dependsOn` 明示依赖，按交付类型选[执行路径](../../teamwork/references/execution-paths.md)。研究分歧见[证据和下一步](research-focus.md)。
+2. **把验收条件落实到工作。** 新版技能使用 `specification.requireChecks: true`。Boost 按实际目标选 `route`，打磨方案用 `improvement`、查因用 `investigation`、交付代码修复用 `coding`。Swarm 的 `tracks` 彼此独立，可把高风险分支标为 `mode: "boost"` 提前复核。Teamwork 按交付类型选[执行路径](../../teamwork/references/execution-paths.md)，已有里程碑用 `milestones` 的 `dependsOn` 明示依赖。`discovery` 自动生成只读研究发现计划，省略 `milestones`、`tracks` 和 `integration`。研究分歧见[证据和下一步](research-focus.md)。
 3. **主控记录授权。** Teamwork 执行 `approve`。题面覆盖的工作用 `approval.type="existing_authorization"`、`sourceRefs=["task:<根ID>:original-request"]`、`successCriteria` 和必要约束。明确确认的范围可用 `confirmed`。新版批准绑定计划和合同，改变阶段、要求或比较协议后需用新事件键重录。已有授权够用时由主控处理。
 4. **先开能做的部分。** 通过 `start` 提交 `bindings: {成员ID: {taskId: 子任务ID}}`，也可先空绑定再逐个 `bind`。建子任务传 `collaborationTaskId=根ID` 继承禁止操作，只给必要的读写范围。compact 可传 `sourceRecordIds` 支持失效告警。真实成员在自己的会话中以 **子任务 ID** 认领，`collaborationTaskId` 始终为根 ID。后续绑定用根 ID、`eventId`、当前 `runVersion`、`memberId`、`memberTaskId`。
 5. **成员读取并交付。** 绑定后用 **根 ID** 和分配的 `stepId` 读 `brief`。核对 `step.inputs`、`sourceInputs` 中的原件和 `retest` 中的历史失败用例。新版可直接复用 `step.receiptTarget` 的四个字段。手填时 `taskId`、`runId` 都填根 ID，传 `stepId`、实际 `stepVersion`、稳定 `receiptId`、`outcome`、`summary` 及可复查的证据引用。结果较短可直接放在摘要里。较长的结果提供获准读取的精确文件位置、版本或补丁 ID。已交普通回执的成员可继续绑定，复用候选并补交当前步骤证据。
@@ -28,7 +28,7 @@
 
 ### 编写执行计划
 
-`specification` 描述真实工作切分。Swarm 用 `tracks`；Teamwork 用 `milestones`；选填 `integration` 表示整合交付。每个条目有 `id`、`title`、`objective`、`deliverable`、字符串 `acceptance`、可选的 `writeRoots` 和 `dependsOn`。顶层 `requirements` 用 `{id, description}` 把每项用户要求写成终验依据，`maxParallel` 记录获准的并发上限。Teamwork 里程碑可以标为 `mode: "boost"` 或 `mode: "swarm"`，后者可有各自的 `tracks`。当用户要求每个实质任务都用 Boost 时，传 `strategy: {boostScope: "substantive_tracks"}`，并在简报中明确应挑战的候选和验收的证据。显式大团队在同一个 `strategy` 里写 `teamSize: "large"`。查阅工具 schema 选取与实际交付匹配的 `route`。
+`specification` 描述真实工作切分。Swarm 用 `tracks`，除自动生成计划的 `discovery` 外，Teamwork 用 `milestones`，需要整合交付时可选填 `integration`。每个条目有 `id`、`title`、`objective`、`deliverable`、字符串 `acceptance`、可选的 `writeRoots` 和 `dependsOn`。顶层 `requirements` 用 `{id, description}` 把每项用户要求写成终验依据，`maxParallel` 记录获准的并发上限。Teamwork 里程碑可以标为 `mode: "boost"` 或 `mode: "swarm"`，后者可有各自的 `tracks`。当用户要求每个实质任务都用 Boost 时，传 `strategy: {boostScope: "substantive_tracks"}`，并在简报中明确应挑战的候选和验收的证据。显式大团队在同一个 `strategy` 里写 `teamSize: "large"`。查阅工具 schema 选取与实际交付匹配的 `route`。
 
 若当前会话没有 Lead 工具、身份显示为别的客户端或缺少真实宿主会话绑定，检查项目内的 Lead 配置和正常会话启动方式。安装版从工作区运行 `python3 .agents/skills/codex-research-orchestrator/scripts/research_setup.py doctor --project . --client codex`；执行获准的 `connect` 和宿主重新加载，再检查实际身份和路由。会话 ID 来自宿主或执行器。普通模式可继续做本地有权处理的工作，显式多人模式需要如实说明剩余绑定或权限缺口。
 

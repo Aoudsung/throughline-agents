@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install Throughline, select a project domain, and manage local collaboration."""
+"""Install Throughline and manage local research collaboration."""
 from __future__ import annotations
 
 import argparse
@@ -33,9 +33,10 @@ sys.dont_write_bytecode = True
 # Keep the receipt ID and storage paths stable so older updaters can migrate in place.
 NAME = "codex-research-orchestrator"
 RUNTIME_NAMES = {"@aoudsung/throughline-bridge", "@aoudsung/research-agent-bridge"}
-DOMAINS = ("general", "research", "engineering", "writing")
+LEGACY_DOMAINS = ("general", "research", "engineering", "writing")
 DOMAIN_PATH = Path(".throughline/domain.json")
-ENTRY_SKILLS = ("throughline", *(f"throughline-{domain}" for domain in DOMAINS))
+ENTRY_SKILLS = ("throughline", "throughline-research")
+LEGACY_ENTRY_SKILLS = ("throughline-general", "throughline-engineering", "throughline-writing")
 SKILL_PATH = Path(".agents/skills") / NAME
 COLLABORATION_SKILLS = ("boost", "swarm", "teamwork")
 SKILL_SNAPSHOT_PATH = Path("assets/collaboration-skills")
@@ -160,15 +161,17 @@ def inventory(root, allowed=None):
     return found
 
 
-def all_entries(root):
+def all_entries(root, include_directories=False):
     if root.is_symlink() or not root.is_dir():
         raise SetupError("Expected a regular managed directory: " + str(root))
     paths = set()
     for path in root.rglob("*"):
         if path.is_symlink():
             raise SetupError("Refusing a symlink in managed component: " + str(path))
-        if not path.is_dir():
+        if path.is_file() or (include_directories and path.is_dir()):
             paths.add(path.relative_to(root).as_posix())
+        elif not path.is_dir():
+            raise SetupError("Unsupported managed component entry: " + str(path))
     return paths
 
 
@@ -236,6 +239,29 @@ def collaboration_skill_status(project, relative, component):
         return "installed" if existing == hashes.keys() else "missing"
     except (OSError, SetupError):
         return "customized"
+
+
+def pristine_legacy_skill(root, component):
+    if not isinstance(component, dict) or component.get("kind") != "collaboration-skill":
+        return False
+    hashes = component.get("file_hashes")
+    files = component.get("files")
+    if not isinstance(hashes, dict) or "SKILL.md" not in hashes or not isinstance(files, list):
+        return False
+    if not all(isinstance(name, str) for name in files) or set(files) != hashes.keys():
+        return False
+    expected = set(hashes)
+    for name in hashes:
+        path = Path(name)
+        if path.is_absolute() or ".." in path.parts or path.as_posix() != name:
+            return False
+        expected.update(parent.as_posix() for parent in path.parents if parent != Path("."))
+    try:
+        return all_entries(root, include_directories=True) == expected and all(
+            (root / name).is_file() and sha256_bytes((root / name).read_bytes()) == digest
+            for name, digest in hashes.items())
+    except (OSError, SetupError):
+        return False
 
 
 def same_tree(root, files):
@@ -340,16 +366,19 @@ def staging(project):
     return tempfile.TemporaryDirectory(prefix=".setup-", dir=directory)
 
 
-def replace_components(project, prepared, stage, backup=()):
+def replace_components(project, prepared, stage, backup=(), retirements=None):
     """Stage first, preserve backups, and roll back all replacements on error."""
+    retirements = retirements or {}
     targets = {name: safe_path(project, name) for name in prepared}
-    backup_names = [name for name in backup if targets[name].exists()]
+    backup_names = [name for name in backup if targets[name].exists() or name in retirements]
     backup_dir = None
     if backup_names:
         base = safe_path(project, ".research-orchestrator/backups")
         base.mkdir(parents=True, exist_ok=True)
         backup_dir = Path(tempfile.mkdtemp(prefix="setup-", dir=base))
         for name in backup_names:
+            if name in retirements:
+                continue
             old, saved = targets[name], backup_dir / name
             saved.parent.mkdir(parents=True, exist_ok=True)
             if old.is_dir():
@@ -361,12 +390,19 @@ def replace_components(project, prepared, stage, backup=()):
         for index, (name, incoming) in enumerate(prepared.items()):
             target = targets[name]
             target.parent.mkdir(parents=True, exist_ok=True)
+            old = stage / f"previous-{index}"
             if target.exists():
-                old = stage / f"previous-{index}"
                 os.replace(target, old)
                 moved.append((target, old))
-            os.replace(incoming, target)
-            published.append(target)
+            if name in retirements:
+                if not pristine_legacy_skill(old, retirements[name]):
+                    raise SetupError(f"Legacy skill changed during upgrade: {target}")
+                saved = backup_dir / name
+                saved.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(old, saved, symlinks=True)
+            else:
+                os.replace(incoming, target)
+                published.append(target)
     except BaseException:
         for path in reversed(published):
             if path.is_dir():
@@ -407,7 +443,7 @@ def cli_command(project, command, *args):
 
 
 def project_domain(project):
-    """Keep this wire format in sync with Bridge's project-domain.mjs."""
+    """Validate a legacy profile and report the research policy for new work."""
     path = safe_path(project, DOMAIN_PATH)
     if path.parent.exists() and not path.parent.is_dir():
         raise SetupError("Expected a directory at .throughline")
@@ -419,64 +455,21 @@ def project_domain(project):
                 raise SetupError("Duplicate keys in .throughline/domain.json")
             return dict(pairs)
         settings = json.loads(read_text(path), object_pairs_hook=unique_keys)
-        if not isinstance(settings, dict) or set(settings) != {"domain"} or settings["domain"] not in DOMAINS:
-            raise SetupError("Invalid .throughline/domain.json. Expected only domain with a supported value.")
-        return settings["domain"], "configured"
-    if any(not path.is_symlink() and (path.is_file() if name == "controls.md" else path.is_dir())
-           for name in ("controls.md", ".research-memory") for path in (project / name,)):
+        if not isinstance(settings, dict) or set(settings) != {"domain"} or settings["domain"] not in LEGACY_DOMAINS:
+            raise SetupError('Invalid .throughline/domain.json. Expected {"domain":"research"} or a valid v1.8.0 profile.')
         return "research", "legacy"
-    return "general", "default"
+    return "research", "default"
 
 
 def domain(args, project):
     if not project.is_dir():
         raise SetupError("Select an existing project directory")
-    changed, backup = [], None
-    if args.set_domain:
-        path = safe_path(project, DOMAIN_PATH)
-        path.parent.mkdir(exist_ok=True)
-        lock = safe_path(project, DOMAIN_PATH.with_suffix(".lock"))
-        try:
-            handle = lock.open("x")
-        except FileExistsError as error:
-            raise SetupError("Another project type change is in progress") from error
-        try:
-            current, source = project_domain(project)
-            if current != args.set_domain or source != "configured":
-                # The UI also takes domain.lock. Publish with a single rename
-                # so readers never observe a missing profile during a switch.
-                if source == "configured":
-                    base = safe_path(project, ".research-orchestrator/backups")
-                    base.mkdir(parents=True, exist_ok=True)
-                    saved = Path(tempfile.mkdtemp(prefix="domain-", dir=base))
-                    (saved / DOMAIN_PATH).parent.mkdir()
-                    shutil.copy2(path, saved / DOMAIN_PATH)
-                    backup = str(saved.relative_to(project))
-                with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-                    incoming = Path(stream.name)
-                    try:
-                        stream.write(json_text({"domain": args.set_domain}).encode())
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                        if project_domain(project) != (current, source):
-                            raise SetupError("Project type changed during update")
-                        os.replace(incoming, path)
-                    finally:
-                        incoming.unlink(missing_ok=True)
-                changed.append(str(DOMAIN_PATH))
-        finally:
-            handle.close()
-            lock.unlink(missing_ok=True)
     value, source = project_domain(project)
-    return result("domain", changed, f"Use $throughline-{value} in this workspace.",
-                  domain=value, domain_source=source, backup=backup)
+    return result("domain", [], resume_action(project), domain=value, domain_source=source, backup=None)
 
 
 def resume_action(project):
-    if project_domain(project)[0] != "research":
-        return f"Open {project} in Codex and describe the outcome you want to $throughline."
-    return (f'Open your research client in {project} and send: '
-            '"Use $codex-research-orchestrator to resume from controls.md, charter.md, project.md, current memory and pending work."')
+    return f"Open {project} in your research client and give $throughline your question, observation, or research area."
 
 
 def result(command, changed, next_action, **details):
@@ -599,6 +592,22 @@ def install_components(args, project):
         }
         mode_status[name] = "installed"
 
+    retirements = {}
+    preserved_legacy = []
+    if args.upgrade:
+        for name in LEGACY_ENTRY_SKILLS:
+            relative = SKILL_PATH.with_name(name)
+            dest = project / relative
+            if not dest.exists() and not dest.is_symlink():
+                installed_components.pop(str(relative), None)
+                continue
+            prior = previous.get(str(relative))
+            if pristine_legacy_skill(dest, prior):
+                retirements[relative] = prior
+                del installed_components[str(relative)]
+            else:
+                preserved_legacy.append(name)
+
     skill_ver = version(skill)
     new_bases = skill_template_bases(skill)
     new_refs = skill_protocol_references(skill)
@@ -681,13 +690,13 @@ def install_components(args, project):
         new_receipt["launcher_sha256"] = previous_launcher
     if args.source_commit and not re.fullmatch(r"[0-9a-f]{40}", args.source_commit):
         raise SetupError("Invalid source commit SHA")
-    if changed_components and args.source_commit:
+    if (changed_components or retirements) and args.source_commit:
         new_receipt["source_commit"] = args.source_commit
-    elif not changed_components and receipt and receipt.get("source_commit"):
+    elif not (changed_components or retirements) and receipt and receipt.get("source_commit"):
         new_receipt["source_commit"] = receipt["source_commit"]
     body = json_text(new_receipt)
     receipt_changed = not receipt_file.is_file() or read_text(receipt_file) != body
-    changed = [str(path) for path in changed_components]
+    changed = [str(path) for path in (*changed_components, *retirements)]
     planned = [*changed, *(str(path) for path in auto_upgraded_templates)]
     if baselines_changed:
         planned.append(str(BASELINES_PATH))
@@ -695,7 +704,7 @@ def install_components(args, project):
         planned.append(str(TEMPLATE_UPDATES_PATH))
     if replace_launcher:
         planned.append(str(UPDATE_PATH))
-    if receipt_changed or changed_components:
+    if receipt_changed or changed_components or retirements:
         planned.append(str(RECEIPT_PATH))
     saved = None
     if planned and not args.dry_run:
@@ -713,6 +722,8 @@ def install_components(args, project):
                 if relative in components:
                     validate_component(incoming, components[relative][1])
                 prepared[relative] = incoming
+            for relative in retirements:
+                prepared[relative] = None
             for index, (tpl_rel, tpl_body) in enumerate(auto_upgraded_templates.items()):
                 incoming = stage / f"tpl-{index}"
                 incoming.write_text(tpl_body, encoding="utf-8", newline="")
@@ -740,18 +751,13 @@ def install_components(args, project):
                 incoming_launcher.write_text(UPDATE_LAUNCHER, encoding="utf-8")
                 prepared[UPDATE_PATH] = incoming_launcher
                 changed.append(str(UPDATE_PATH))
-            if receipt_changed or changed_components:
+            if receipt_changed or changed_components or retirements:
                 incoming = stage / "receipt.json"
                 incoming.write_text(body, encoding="utf-8")
                 prepared[RECEIPT_PATH] = incoming
                 changed.append(str(RECEIPT_PATH))
-            saved = replace_components(project, prepared, stage, prepared)
-    next_action = resume_action(project)
-    if not mode_skills or mode_status.get("throughline") != "installed":
-        next_action = "Open the project in Codex. Use $codex-research-orchestrator for research."
-    elif selected_domain == "research" and not any((project / name).is_file() for name in RECORDS):
-        next_action = cli_command(project, "init", "--question", "Your research question")
-    return result("install", [] if args.dry_run else changed, next_action, planned_changes=planned,
+            saved = replace_components(project, prepared, stage, prepared, retirements=retirements)
+    return result("install", [] if args.dry_run else changed, resume_action(project), planned_changes=planned,
                   previous_version=(receipt or {}).get("version"), launcher_status="customized" if custom_launcher else "managed",
                   version=skill_ver, mode="full-bundle" if RUNTIME_PATH in components else "skill-only",
                   skill=str(project / SKILL_PATH), runtime=str(project / RUNTIME_PATH) if (project / RUNTIME_PATH).is_dir() else None,
@@ -759,6 +765,7 @@ def install_components(args, project):
                   domain=selected_domain, domain_source=domain_source,
                   collaboration_skills={k: v for k, v in mode_status.items() if k in COLLABORATION_SKILLS},
                   throughline_skills={k: v for k, v in mode_status.items() if k in ENTRY_SKILLS},
+                  retired_skills=[path.name for path in retirements], preserved_legacy_skills=preserved_legacy,
                   note="Installing Throughline starts no service and creates no project database.")
 
 
@@ -1200,10 +1207,6 @@ def doctor(args, project):
              and checks["memory"]["status"] == "ready" and checks["fts5"]["status"] == "ready")
     if checks["skill"]["status"] == "source-only":
         action = cli_command(project, "install")
-    elif selected == "research" and not any(value == "present" for value in checks["records"].values()):
-        action = cli_command(project, "init", "--question", "Your research question")
-    elif selected == "research" and not ready:
-        action = f"Inspect the existing research records and memory at {project} before resuming; preserve their contents."
     elif bridge_requested and checks["node"]["status"] != "ready":
         action = "Install Node 24 or newer, then rerun this doctor command with --node pointing to its executable."
     elif bridge_requested and checks["configuration"].get("status") == "needs-attention":
@@ -1234,7 +1237,7 @@ def doctor(args, project):
     return result("doctor", [], action, basic_research_ready=ready, bridge_requested=bridge_requested,
                   throughline_ready=all(status == "installed" for status in checks["throughline_skills"].values()),
                   checks=checks, authentication="not-verified", host_connectivity="not-verified",
-                  note="Optional bridge or Node absence does not block basic research. No persistent state was created.")
+                  note="Discovery can start with a research question. Records and memory are optional. This check is read-only.")
 
 
 def _load_lint_module():
@@ -1925,6 +1928,35 @@ def collaborate(args, project):
         return 130
 
 
+def discover(args, project):
+    if not project.is_dir():
+        raise SetupError("Choose an existing project directory for the discovery preview")
+    if not args.topic.strip():
+        raise SetupError("Provide a research question, observation, or research area")
+    runtime, _ = runtime_at(project)
+    launcher = runtime / "scripts/collaboration.mjs" if runtime else None
+    if not launcher or not launcher.is_file():
+        raise SetupError("Use the complete Throughline bundle to preview research discovery")
+    node = node_status()
+    if node["status"] != "ready":
+        raise SetupError("The discovery preview needs Node.js 24 or newer on PATH")
+    try:
+        process = subprocess.run([node["path"], str(launcher), "discover"], cwd=project,
+                                 input=args.topic, capture_output=True, encoding="utf-8", timeout=30, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise SetupError("The discovery preview timed out") from error
+    if process.returncode:
+        raise SetupError(process.stderr.strip() or f"Discovery preview exited with code {process.returncode}")
+    try:
+        preview = json.loads(process.stdout)
+    except ValueError as error:
+        raise SetupError("Bridge returned an invalid discovery preview") from error
+    if not isinstance(preview, dict) or preview.get("ok") is not True or preview.get("preview") is not True:
+        raise SetupError("Bridge returned an invalid discovery preview")
+    action = "Give $throughline this topic to discuss scope, source access, and approval before starting discovery."
+    return result("discover", [], action, **preview)
+
+
 def show_focus(args, project, structured):
     helper = Path(__file__).with_name("research_memory.py")
     spec = importlib.util.spec_from_file_location("cro_focus_memory", helper)
@@ -1958,7 +1990,8 @@ def parser():
     root.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Print structured output")
     commands = root.add_subparsers(dest="command", required=True)
     for name, description in (("install", "Copy the skill and optional bundled runtime into a project"),
-                              ("domain", "Show or set the Throughline project domain"),
+                              ("domain", "Show the effective research policy"),
+                              ("discover", "Preview the research discovery plan without starting a run"),
                               ("memory", "Read or manage Throughline Memory using local project records"),
                               ("update", "Check or update a managed project from GitHub"),
                               ("init", "Create records and memory, or resume an existing workspace"),
@@ -1974,9 +2007,8 @@ def parser():
         command = commands.add_parser(name, help=description, description=description)
         command.add_argument("--project", default=argparse.SUPPRESS, help="Project directory (default: current directory)")
         command.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Print structured output")
-        if name == "domain":
-            command.add_argument("--set", dest="set_domain", choices=DOMAINS,
-                                 help="Set the default for new work in this project")
+        if name == "discover":
+            command.add_argument("topic", help="Quoted research question, observation, or research area")
         if name == "install":
             command.add_argument("--upgrade", action="store_true", help="Back up and replace a differing managed installation")
             command.add_argument("--dry-run", action="store_true", help="Preview managed changes without writing to the project")
@@ -2036,6 +2068,17 @@ def emit_output(command_name, output, structured):
     if structured:
         print(json_text(output), end="")
         return
+    if command_name == "discover":
+        print("Research discovery preview")
+        print(output["planningBrief"]["objective"])
+        steps = output.get("plan", {}).get("steps", [])
+        for step in steps:
+            print("- " + step["description"])
+        if not steps:
+            for instruction in output["planningBrief"]["instructions"]:
+                print("- " + instruction)
+        print(output["next_action"])
+        return
     print(f"{command_name}: " + ("changed " + ", ".join(output["changed"]) if output["changed"] else "no files changed"))
     for key in ("installed_version", "target_version", "source_commit", "mode", "domain", "domain_source", "status", "ok", "error_count", "warning_count", "daemon_status", "exit_code", "generated", "applied", "backup", "throughline_ready", "basic_research_ready", "note"):
         if key in output and output[key] is not None:
@@ -2058,6 +2101,10 @@ def emit_output(command_name, output, structured):
         print("collaboration skills: " + json.dumps(output["collaboration_skills"], ensure_ascii=False))
     if output.get("throughline_skills"):
         print("Throughline skills: " + json.dumps(output["throughline_skills"], ensure_ascii=False))
+    if output.get("retired_skills") and output["changed"]:
+        print("Retired legacy skills " + ", ".join(output["retired_skills"]))
+    if output.get("preserved_legacy_skills"):
+        print("Preserved local legacy skills " + ", ".join(output["preserved_legacy_skills"]))
     if "errors" in output and output["errors"]:
         print("errors: " + json.dumps(output["errors"], ensure_ascii=False))
     if "host_connectivity" in output:
@@ -2096,6 +2143,7 @@ def main(argv=None):
         handlers = {
             "install": install,
             "domain": domain,
+            "discover": discover,
             "update": update,
             "init": init,
             "connect": connect,

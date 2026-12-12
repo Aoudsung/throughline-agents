@@ -2,19 +2,34 @@
 
 [English](README.md) · **简体中文**　|　[先看演示](#先看演示) · [接入自己的项目](#接入自己的项目) · [更新已有项目](#更新已有项目) · [版本记录](CHANGELOG.md)
 
-**多个智能体，始终围绕同一个目标。**
+**用多智能体协作，找到值得研究、也能动手验证的科学问题。**
 
-Throughline 是一套开源的多智能体协作框架。它把目标、当前成果和每次决定的依据留在项目里。换一个会话、换一位成员，团队依然知道做到哪了，接下来该做什么。
+给主线一个领域、一个反常现象，或者一篇让你觉得“这里应该还能做得更好”的论文。多位智能体分别查找最接近的工作、追踪异常、推导竞争解释，再用证据比较候选方向。最后交给你一份科研提案，讲清楚为什么值得做、相对已有工作能推进什么、第一步怎么验证。
 
-你可以用它修复软件、打磨文稿、判断实验结果，或比较几种方案。主要入口是 Codex，也可以通过 Bridge 接入 Claude Code 和 Antigravity。
+```text
+$throughline 新方法只在长序列上有优势。大家说是记忆能力更强，
+但训练时长样本也更多。请用现有论文和日志，找出值得深入的方向。
+先做能做的小验证，再推荐一个有区分力的实验。
+```
 
-[![主线工作台提供的三个工程项目起点](docs/images/workbench-engineering-zh.png)](docs/workbench.md)
+[![主线科研工作台，展示研究问题、示例提案、待核对的证据和任务进度](docs/images/workbench-overview-zh.png)](docs/workbench.md)
 
-**已经在使用 Codex Research Orchestrator？** [直接更新已有项目](#更新已有项目)即可。原有研究记录、技能入口和项目更新命令继续可用。
+## 前人已经做过，还能研究什么？
+
+假设研究团队找到了相似论文，证明增加长样本能改善表现。它解释了部分现象，也给出了一个更强的对照条件。团队可以进一步追问，**总训练量、长样本数量和内容都相同时，仅改变长样本出现的顺序，是否就能改变模型利用远距离信息的能力？**
+
+| 谁在看什么 | 什么发现会改变方案 |
+|---|---|
+| 查原论文和实现 | 如果过去只改变了长样本的总量，出现顺序仍是可检验的变量。如果顺序也研究过，继续查清结论依赖哪些条件。 |
+| 查训练日志和异常样本 | 若两组看到的长样本数量不同，先找暴露量相同的检查点。若已有优势消失，转向研究样本安排本身。 |
+| 推导不同解释 | 如果仅靠样本数量就能解释收益，匹配数量后顺序效应应消失。如果学习顺序影响长期记忆，差距应集中在必须使用远处信息的任务上。 |
+| 设计第一项实验 | 固定样本集合、总计算量和评测流程，只改变训练顺序。另设只依赖近期信息的对照，检查差异是否真与长距离依赖有关。 |
+
+这是一个假设案例。即使发现了顺序效应，也还要区分记忆变化和其他训练效应。**先前有人成功过，不能据此推断已经最优。一个解释被推翻，也可能给下一项研究提供更好的起点。** [查看选题方法](skills/throughline/references/discovery.md)
 
 ## 先看演示
 
-准备 **Python 3.11 或更高版本**和 **Node.js 24 或更高版本**。演示在本机运行，无需登录模型账户，也不会调用真实模型。
+准备 Python 3.11+ 和 Node.js 24+。演示使用虚构的河口观测站数据，无需模型账号。
 
 ```sh
 git clone --depth 1 https://github.com/Aoudsung/throughline-agents.git
@@ -22,116 +37,64 @@ cd throughline-agents
 python3 setup.py workbench --demo --open
 ```
 
-也可以[直接下载 ZIP](https://github.com/Aoudsung/throughline-agents/archive/refs/heads/main.zip)。解压后，进入含 `setup.py` 的目录，执行最后一行即可。
+也可以[下载 ZIP](https://github.com/Aoudsung/throughline-agents/archive/refs/heads/main.zip)，解压后从包含 `setup.py` 的目录执行最后一行。
 
-演示中有一支研究团队，正在调查水质读数的变化。[预览演示首页](docs/images/workbench-overview-zh.png)。
+1. 点 **用四个读数试做对照**。分别让低读数缺失、让仪器偏高。两次均值都是 12，和参考仪器的差值为什么不同？[查看对照](docs/images/workbench-probe-zh.png)
+2. 点 **探索研究方向**，写下一个问题。可以附上论文、实验记录或预算限制。预览系统会怎样把它交给团队。[查看表单](docs/images/workbench-discover-zh.png)
+3. 点 **研究发现** 追溯依据，或用右上角 **中 / EN** 切换语言。按 `Ctrl+C` 退出，演示数据随之清空。
 
-1. 在**等你确认**里，点开校准记录的请求，看看团队为什么需要更多资料。打开请求不会改变权限。
-2. 在**任务进度**里，点一下“待复核”，查看是哪项工作需要检查。打开任务可以读到完整要求和成员回复。
-3. 点**新建任务 → 填入示例**，切换不同的分工方式。你可以先改草稿，确认后再保存。
-
-右上角的 **中 / EN** 可以切换语言。手机上直接点显示的另一种语言。按 `Ctrl+C` 关闭演示服务，演示期间的修改随之清空。
-
-[看看手机界面](docs/images/workbench-mobile.png) · [新建任务示例](docs/images/workbench-create.png) · [工作台操作指南](docs/workbench.md)
+如果每天只能复测两次，什么时候测最有用？[看看三位智能体怎样从一个反例推进到改进方案](docs/research-decisions.md#从已有办法找出更好的研究方案)，还可以在本机复算全部 80 种情形。
 
 ## 接入自己的项目
 
-**第一步，安装技能。** 在刚才下载的框架目录中运行下面的命令。把 `../my-project` 换成自己的项目路径。技能需要 Python 3.11+ 和兼容的客户端。使用工作台或 Bridge 时才需要 Node.js 24+。
+在框架目录下运行，先把 `../my-project` 换成科研项目的路径。
 
 ```sh
 python3 setup.py install --project ../my-project
 ```
 
-可以加 `--dry-run` 预览，或加 `--skill-only` 只安装技能。安装不会新建研究文档或数据库，也不会连接外部服务或启动后台任务。
+安装只需 Python 3.11+。加 `--dry-run` 预览，或加 `--skill-only` 仅安装技能。安装不会创建研究数据库、改写研究文档或启动模型。
 
-**第二步，选择项目类型。** 打开工作台，进入**工作台设置 → 项目类型**，选好后点**保存**。新任务会采用对应的工作方式，进行中的任务保留原计划。
+**直接开始研究**　在 Codex 中打开项目，输入 `$throughline` 加一个想研究的现象。已有明确课题时，用 `$throughline-research` 继续实验、推导或复核。如果需要跨会话协作或接入 Claude Code、Antigravity，请按 [Bridge 指南](docs/mcp-setup.md) 连接可用的智能体。
+
+**先看分工**　完整安装含本地工作台和计划预览，需要 Node.js 24+。
 
 ```sh
+python3 setup.py discover --project ../my-project "现有方法依赖完整观测，能否放宽这个假设？"
 python3 setup.py workbench --project ../my-project --open
 ```
 
-也可以在终端运行 `python3 setup.py domain --project ../my-project --set engineering`。把最后一个参数替换成下表中的项目类型。
+`discover` 只展示计划。工作台保存协作请求后，由项目主控在授权范围内接手。只有实际启动智能体后才会产生研究结果。[第一次使用](docs/getting-started.md) · [手机预览](docs/images/workbench-mobile.png)
 
-| 项目类型 | 可以在 Codex 里这样说 | 交付时看什么 |
-|---|---|---|
-| 工程 `engineering` | `$throughline-engineering 修复导出文件丢失最后一行的问题。` | 原来的失败场景能否通过，已有程序能否继续读取 |
-| [写作](docs/images/workbench-writing-zh.png) `writing` | `$throughline-writing 把这份笔记写成新手能照着完成的指南。` | 事实是否有据可查，读者能否照做 |
-| 科研 `research` | `$throughline-research 训练预算相同时，提升还成立吗？` | 同条件下的对照结果，以及哪些证据会改变决定 |
-| 通用 `general` | `$throughline-general 比较这两份方案，推荐一种并说明理由。` | 比较标准是否一致，哪条未知信息最可能影响选择 |
+## 什么时候需要指定协作方式？
 
-**第三步，在 Codex 中打开项目目录。** 不想记住多个技能名，也可以直接用 `$throughline` 加上你要的结果。
+一般只需说出问题。需要特别安排时，可以直接使用以下技能。
 
-```text
-$throughline 找出导出文件为什么少了最后一行。修复后用原来的输入复测，
-保留现有文件格式，先不要发布。
-```
+| 想解决的问题 | 可以直接发给 Codex |
+|---|---|
+| **Boost** 挑战一个有潜力的想法 | `$boost 找出这份方案最有力的反例，改进解释，再用同一个反例复测。` |
+| **Swarm** 独立检查几种可能性 | `$swarm 分头核对训练量、数据泄漏和指标定义，用原始记录解决分歧。` |
+| **Teamwork** 让前一步的结果决定后一步 | `$teamwork 先核实基线，再设计对照。如果结果不支持原机制，沿着同一个问题发展替代方案。` |
 
-之后换个会话，仍然可以从项目里保留的成果继续。
-
-```text
-$throughline 接着上次的导出修复继续，验证旧版导入工具能否读取新文件。
-告诉我哪些行为变了，还有哪些场景没有测过。
-```
-
-项目可以沿用已有文档，也可以按需启用 [Throughline Memory](docs/throughline.md#use-memory-with-an-existing-brief)。打开工作台只会读取项目记录，不会启动模型。
-
-## 什么时候需要多人协作
-
-日常使用只要说明你希望得到什么结果。如果你知道问题卡在哪里，可以直接指定一种方式。
-
-| 眼前的困难 | 可以这样说 | 最后看什么 |
-|---|---|---|
-| 现有结论可能站不住脚 | `$boost 找一个更强的解释，和这份报告的结论放在相同条件下比较。` | 独立复核找到了什么反例，修订后能否通过同样的检查 |
-| 几条线索可以分开查 | `$swarm 分头核对数据划分和指标计算，有分歧就找同一条样本复算。` | 每条线索的出处、冲突原因和合并后的判断 |
-| 前一步决定后续投入 | `$teamwork 先核实基线，再设计对照实验，最后独立复核结论。` | 哪些步骤已经完成，哪些需要返工，最后的建议依据什么 |
-
-需要跨会话分工和交接时，按[连接指南](docs/mcp-setup.md)启用 Agent Bridge。真实执行需要相应服务的本地登录。自动选择推理强度、发现额外 Codex 模型需要[另行配置 Luna Router](docs/mcp-setup.md#assignment-routing)。你可以先查看计划，再决定是否执行。
-
-<details>
-<summary><strong>看一个完整例子 · 平均提高了 1.5 个百分点，为什么还要暂停？</strong></summary>
-
-团队事先约定，平均提升至少 1 个百分点，而且每个随机种子都不能退步，才值得扩大实验。下面用一组模拟结果来判断。表中数字是候选相对基线的提升，单位为百分点。
-
-| 训练量 | 种子 41 | 种子 42 | 种子 43 | 平均 |
-|---|---:|---:|---:|---:|
-| 基线的两倍 | +3.4 | +2.8 | +2.9 | +3.03 |
-| 与基线相同 | +2.4 | −0.2 | +2.3 | +1.50 |
-
-科研项目记录了竞争预测后，可以运行 `python3 setup.py focus --project ../my-project` 只读查看当前问题和受影响的工作。
-
-等预算时，平均提升过了门槛，种子 42 却退步了。**先暂停扩跑，查清这组为什么退步。** 不受影响的数据核查可以继续。接手的人也能知道，下一份证据该解决哪个问题。
-
-[完整演练与适用范围](docs/research-decisions.md) · [判断如何记录](skills/codex-research-orchestrator/references/research-focus.md)
-
-</details>
+[协作实例](docs/collaboration-modes.md) · [如何依据新证据调整方案](docs/research-decisions.md) · [记录和恢复研究进度](docs/memory-tool.md)
 
 ## 更新已有项目
 
-进入**项目目录**，先预览，再决定是否应用。
+已配置多项目同步的维护者，在决定更新时运行一次 [`cro-sync`](docs/local-sync.md)。它使用本机维护源，保留备份，不定时推送。
+
+单独安装的项目可在**项目目录**使用原更新入口。`--check` 只预览，第二条命令执行更新。
 
 ```sh
 python3 .research-orchestrator/update.py --check
 python3 .research-orchestrator/update.py
 ```
 
-预览会列出目标提交和待更新文件。要安装刚刚核对过的版本，使用预览输出中带 `--revision` 的命令。直接执行第二行会重新读取 GitHub 的 `main` 分支。备份保存在 `.research-orchestrator/backups/`。
-
-[旧项目和离线更新](docs/getting-started.md#updating-a-workspace)可以使用下载到本地的源码。维护多个项目时，可配置[手动同步命令 `cro-sync`](docs/local-sync.md)。它只在你调用时，把本地维护源同步到登记过的项目。
-
-[了解主线的协作引擎、通信、路由、记忆和工作台](docs/throughline.md#how-the-parts-fit)
+[旧版迁移和离线更新](docs/throughline.md#upgrading-from-codex-research-orchestrator)保留原有研究记录、`$codex-research-orchestrator` 和项目更新命令。
 
 ## 哪些信息会留在本机
 
-项目类型保存在 `.throughline/`，启用后的项目记忆保存在 `.research-memory/`。协作任务和消息单独保存在 `.agent-bridge/`。工作台在本机读取这些记录。请将工作台的私密访问地址、账号配置、项目记录和数据库排除在公开提交之外。
+工作台只在本机监听。请保管好私有访问链接、登录配置、项目文档和数据库。实际派工会把任务说明及授权材料交给选定的模型服务。团队应标明已核实的事实、仍待查证的新意和计划中的实验。演示中的模拟数据只能说明推理方法。
 
-保存任务不会调用模型。开始真实执行时，任务要求和获准使用的材料可能发送给你选择的服务。请先确认接收方和文件范围。判断一条发现是否可信，仍要核对它的依据。
+[安装说明](SETUP.md) · [工作台](docs/workbench.md) · [接口](docs/workbench-api.md) · [路由与模型](docs/mcp-setup.md#assignment-routing) · [设计](docs/design.md) · [相关工作](docs/related-work.md) · [验证范围](docs/validation.md)
 
-| 想进一步了解 | 对应指南 |
-|---|---|
-| 在已有代码仓库安装，或排查技能没有出现 | [首次使用](docs/getting-started.md) · [安装说明](SETUP.md) |
-| 查看进度、回答问题、暂停新任务 | [工作台](docs/workbench.md) · [接口说明](docs/workbench-api.md) |
-| 接入 Codex、Claude Code 或 Antigravity | [连接指南](docs/mcp-setup.md) · [模型清单](runtimes/agent-bridge/docs/model-catalog.md) |
-| 了解团队如何处理争议和反例 | [三种协作方式](docs/collaboration-modes.md) · [研究记录](docs/memory-tool.md) |
-| 了解设计和验证范围 | [设计思路](docs/design.md) · [相关工作](docs/related-work.md) · [验证记录](docs/validation.md) |
-
-由 [Aoudsung](https://github.com/Aoudsung) 维护 · [MIT 许可证](LICENSE)
+[Aoudsung](https://github.com/Aoudsung) 维护 · [MIT 许可证](LICENSE)

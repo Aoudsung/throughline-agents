@@ -1,4 +1,5 @@
 import * as workflow from './task-workflow.mjs';
+import { isDiscoveryRequest } from "./collaboration-playbook.mjs";
 import { startWorkRun, assertWorkRunTaskReady, workRunOverview } from './work-run.mjs';
 import * as memberTransport from "./member-transport.mjs";
 import crypto from "node:crypto";
@@ -19,7 +20,6 @@ import {
   isBlindIsolated,
   resolveCognitiveProfile,
   sha256Hex,
-  usesResearchDiscipline,
   verifyModelMatch,
 } from "./model.mjs";
 import {
@@ -82,7 +82,7 @@ export class BridgeEngine {
     clock = () => new Date(),
     isWakeupGuarded = () => false,
     defaultCwd = () => "",
-    projectDomainProvider = () => null,
+    projectDomainProvider = () => "research",
     isPidAlive = () => true,
     collaboratorPolicyProvider = () => null,
     collaborationRecoveryProvider = () => null,
@@ -684,11 +684,10 @@ export class BridgeEngine {
             }
           : {}),
       };
-      // Snapshot the host-selected profile once per new task. Caller metadata
-      // and a child task's working directory cannot relax project safeguards.
-      const domain = this.projectDomainProvider(clientWorkspace);
-      if (domain == null) delete mergedMetadata.domain;
-      else mergedMetadata.domain = domain;
+      // Validate the selected project's profile only at creation. Legacy
+      // profile values and caller metadata cannot relax research safeguards.
+      this.projectDomainProvider(clientWorkspace);
+      mergedMetadata.domain = "research";
       const cognitiveProfile = resolveCognitiveProfile({
         assignedTo,
         requiredModel: reqModel,
@@ -754,17 +753,18 @@ export class BridgeEngine {
         existingTasks: this.repos.listTasks({ writersOnly: true, limit: Number.MAX_SAFE_INTEGER }),
         strict: Boolean(policyFlags.strictWriteLocks || mergedMetadata.strictWriteLocks),
       });
-      const researchDefaults = usesResearchDiscipline(domain);
+      // Quoting a method in a research question does not execute that method.
+      // Keep explicit project policy and experiment constraints in force.
+      const discoveryIntake = mergedMetadata.coordinationOnly === true &&
+        !mergedPermissions.writeRoots?.length && isDiscoveryRequest(prompt);
       validateResearchTaskDiscipline({
         prompt,
         contract,
         metadata: mergedMetadata,
         role: mergedMetadata.role,
         taskKind: mergedMetadata.taskKind,
-        policyFlags: {
-          requireClaimBinding: policyFlags.requireClaimBinding ?? researchDefaults,
-          forbidSyntheticFallbacks: policyFlags.forbidSyntheticFallbacks ?? researchDefaults,
-        },
+        policyFlags: discoveryIntake && policyFlags.forbidSyntheticFallbacks == null
+          ? { ...policyFlags, forbidSyntheticFallbacks: false } : policyFlags,
       });
 
       const initialPhase = "ready";

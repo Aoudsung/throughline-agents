@@ -18,20 +18,19 @@ Check existing instructions, skills, settings and records before making changes.
 python3 setup.py install --project ../my-project
 ```
 
-Add `--dry-run` for a preview or `--skill-only` to omit the runtime. A full installation includes `$throughline`, four domain skills, Boost, Swarm, Teamwork and the legacy research entry. The receipt reports any pre-existing or locally customized companion skill that it preserved. Keep existing project instructions, files and records in place.
+Add `--dry-run` for a preview or `--skill-only` to omit the runtime. A full installation includes `$throughline`, `$throughline-research`, Boost, Swarm, Teamwork and the legacy research entry. The receipt reports any pre-existing or locally customized companion skill that it preserved. Keep existing project instructions, files and records in place.
 
-Open the project in Codex. A suitable first request is `$throughline Review this project's current state and finish the next authorized step.` Use the installed helper at `.agents/skills/throughline/scripts/throughline.py` when the original checkout is no longer available.
+Open the project in Codex. A suitable first request is `$throughline Find a research question that the closest published work leaves open. Use our notes to test its key assumption.` Use the installed helper at `.agents/skills/throughline/scripts/throughline.py` when the original checkout is no longer available.
 
-## Choose a domain
+## Preview a discovery plan
 
-A new workspace can start with an ordinary request. When the user wants a saved default, choose a [project type](docs/throughline.md) in the live workspace or set it explicitly from the checkout.
+Start with the user's original question or observation. This preview uses Node.js 24+ and the complete bundle. It creates no database and contacts no provider.
 
 ```sh
-python3 setup.py domain --project ../my-project --set engineering
-python3 setup.py domain --project ../my-project
+python3 setup.py discover --project ../my-project "Can we relax the strongest assumption in the current proof?"
 ```
 
-Use `general`, `engineering`, `writing` or `research`. Existing tasks retain their original defaults. When a file is invalid or linked, inspect it with the user before replacing their configuration.
+Use `$throughline` in the host to start a [research investigation](docs/throughline.md). New tasks use research defaults. Earlier task snapshots and recognized v1.8.0 profiles are preserved.
 
 Only initialize research records for a research project where the user wants those records created. Preserve the user's exact question and any existing charter. An authorized example for a new investigation is shown below.
 
@@ -39,7 +38,7 @@ Only initialize research records for a research project where the user wants tho
 python3 setup.py init --project ../my-project --question "Does the improvement hold at the same budget?"
 ```
 
-Other domains can work from existing project records or opt into [Throughline Memory](docs/throughline.md#use-memory-with-an-existing-brief). Installing skills does not require initializing a database.
+Projects can work from existing research records or opt into [Throughline Memory](docs/throughline.md#use-memory-with-an-existing-brief). Installing skills does not require initializing a database.
 
 ## Verify and connect
 
@@ -47,7 +46,7 @@ Other domains can work from existing project records or opt into [Throughline Me
 python3 setup.py doctor --project ../my-project --json
 ```
 
-Check `throughline_ready`, `checks.domain`, `checks.throughline_skills` and `checks.collaboration_skills`. The separate `basic_research_ready` field reports research records and memory. A non-research project can work without them.
+Check `throughline_ready`, `checks.domain`, `checks.throughline_skills` and `checks.collaboration_skills`. The separate `basic_research_ready` field reports research records and memory. A discovery session can start from existing materials without creating either.
 
 If the user requests a provider connection, use the [Bridge setup guide](docs/mcp-setup.md). Confirm the selected client, project, allowed peers and scope. Reload the actual client after applying its configuration. Launch the optional [workspace](docs/workbench.md) with `python3 setup.py workbench --project ../my-project --open`. The printed local URL is private.
 

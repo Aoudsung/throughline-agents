@@ -27,13 +27,15 @@ The terminal prints a private browser URL. Keep the foreground server running wh
 
 The server listens on loopback only. The browser URL grants access to that server instance; do not share it or include it in public reports. Opening the application reads the selected project's existing records and databases. It does not create a missing bridge database, start an agent, mark messages as read, or refresh stored memory validity. Explicit actions can create or change bridge state.
 
-## Choose a project type
+## Explore research ideas
 
-In a live workspace open **Settings → Project type**. Choose General, Engineering, Writing or Research and select **Save**. This changes the starter tasks and review guidance for new work. Older tasks keep their original type. The demo always uses research.
+Choose **Explore research ideas**. Give the team a field or an unexplained observation. Add a paper, resource limit or potential counterexample if useful. Preview the request, then save it. The Lead receives a read-only Teamwork request. To start the actual research in a connected session, follow the task's Lead instructions below.
 
-在实际项目中打开**工作台设置 → 项目类型**，选择通用、工程、写作或科研，再点**保存**。更改只影响新任务。演示项目固定为科研类型。
+A submitted proposal appears in the task detail. Read the reason for pursuing a direction, running a small test or replacing an explanation. Compare the predictions and open the sources behind the recommendation and Lead review. A plain-text submission displays the original summary.
 
-[Engineering](images/workbench-engineering.png) · [Writing](images/workbench-writing.png) · [Research demo](images/workbench-overview.png)
+点 **探索研究方向**，填一个研究领域或现象就可以开始。附上手头资料，预览后保存。项目主控接手后，团队才会执行研究。打开任务详情可查看提案、依据和复核意见。演示里还能点 **用四个读数试做对照**，亲自比较两种解释。
+
+[Explore research ideas](images/workbench-discover.png) · [模拟对照](images/workbench-probe-zh.png) · [Research demo](images/workbench-overview.png)
 
 ## Find your next step
 
@@ -42,7 +44,7 @@ In a live workspace open **Settings → Project type**. Choose General, Engineer
 | What are we investigating? | **Overview → Project details** opens the project documents. The header shows a short excerpt. Open the original before acting on a shortened statement. |
 | Is someone waiting for me? | Open **Needs your input**. Review the task before replying, approving a suggestion or retrying a message. Viewing the request changes nothing. |
 | Who owns a task? | Select a status under **Task progress**. **Tasks** can show the matching records as a list or a board. Open a row to see the brief, replies, scope and checks. |
-| Where did a conclusion come from? | Open **Findings** (or **Records** outside research). Select a card for its sources and later revisions, or choose **Lineage** to trace direct dependencies. |
+| Where did a conclusion come from? | Open **Findings**. Select a card for its sources and later revisions, or choose **Lineage** to trace direct dependencies. |
 | What did two people discuss? | In **Team**, select a connection. **Updates** shows the latest messages, changes and checks across the project. |
 
 [Task list](images/workbench-tasks.png) · [Findings](images/workbench-evidence.png) · [Mobile overview](images/workbench-mobile.png)

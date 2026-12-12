@@ -34,13 +34,8 @@ RUNTIME = Path(".research-orchestrator/runtime/agent-bridge")
 SKILLS = Path(".agents/skills")
 MAIN = "codex-research-orchestrator"
 MODES = ("boost", "swarm", "teamwork")
-THROUGHLINE = (
-    "throughline",
-    "throughline-general",
-    "throughline-research",
-    "throughline-engineering",
-    "throughline-writing",
-)
+THROUGHLINE = ("throughline", "throughline-research")
+LEGACY_THROUGHLINE = ("throughline-general", "throughline-engineering", "throughline-writing")
 SUITE = (MAIN, *MODES, *THROUGHLINE)
 RECEIPT = Path(".research-orchestrator/install.json")
 RELEASE = "release-manifest.json"
@@ -436,15 +431,36 @@ def code_root(key):
         # Never retire local runtime state, including the live data directory.
         if is_bridge and path.relative_to(root).parts[0] in {"src", "test", "scripts", "examples", "docs"}:
             return root
-        if root.parent.parts[-2:] == SKILLS.parts and root.name in SUITE:
+        if root.parent.parts[-2:] == SKILLS.parts and root.name in (*SUITE, *LEGACY_THROUGHLINE):
             return root
         if root.parent == Path(".codex/skills") and root.name in (
             *THROUGHLINE,
+            *LEGACY_THROUGHLINE,
             *MODES,
             *("codex_" + m for m in MODES),
         ):
             return root
     return None
+
+
+def registered_legacy_skill(root, groups):
+    if root.parent == Path(".codex/skills"):
+        return (str(Path(".local/share/agent-bridge") / RELEASE) in groups
+                or str(root.with_name("throughline") / "SKILL.md") in groups)
+    return str(root.parents[2] / RECEIPT) in groups
+
+
+def pristine_legacy_skill(root, managed):
+    directory = HOME / root
+    try:
+        if not safe(directory).is_dir():
+            return False
+        expected = {HOME / key for key in managed}
+        for path in tuple(expected):
+            expected.update(parent for parent in path.parents if parent.is_relative_to(directory) and parent != directory)
+        return set(directory.rglob("*")) == expected and all(data(HOME / key) == old for key, old in managed.items())
+    except (OSError, ValueError):
+        return False
 
 
 def plan(groups, previous, adopt=False):
@@ -460,11 +476,18 @@ def plan(groups, previous, adopt=False):
             continue
         changes[key] = (actual, wanted)
     # Only retire files previously managed inside the still registered code trees.
+    legacy_trees = {}
     for key, was in previous.items():
         if key in groups:
             continue
         root = code_root(key)
-        if not root or not any(other.startswith(str(root) + "/") for other in groups):
+        if not root:
+            continue
+        if root.name in LEGACY_THROUGHLINE:
+            if registered_legacy_skill(root, groups):
+                legacy_trees.setdefault(root, {})[key] = was
+            continue
+        if not any(other.startswith(str(root) + "/") for other in groups):
             continue
         actual = data(HOME / key)
         if actual is None:
@@ -473,6 +496,9 @@ def plan(groups, previous, adopt=False):
             conflicts.append(key)
         else:
             changes[key] = (actual, None)
+    for root, managed in legacy_trees.items():
+        if pristine_legacy_skill(root, managed):
+            changes.update({key: (old, None) for key, old in managed.items()})
     if conflicts:
         raise ValueError(
             "以下受管文件有独立改动，未发布任何文件。请先合并或恢复。\n" + "\n".join(conflicts[:20])
@@ -594,6 +620,14 @@ def main():
             for key, (_, wanted) in groups.items():
                 expected = changes[key][0] if key in changes else wanted
                 fail(data(HOME / key) != expected, f"检查期间文件发生变化，未发布 {key}")
+            retired = {}
+            for key, (old, new) in changes.items():
+                if new is None:
+                    root = code_root(key)
+                    if root and root.name in LEGACY_THROUGHLINE:
+                        retired.setdefault(root, {})[key] = old
+            for root, managed in retired.items():
+                fail(not pristine_legacy_skill(root, managed), f"检查期间旧技能发生变化，未发布 {root}")
         dest = publish(changes, HOME / ".codex/backups")
         if args.rollback:
             print(f"回退已完成，本次备份 {dest}" if dest else "文件已处于回退后的状态。")

@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { readProjectDomain } from '../core/project-domain.mjs';
 import { attentionStage } from '../domain/model.mjs';
@@ -43,27 +42,6 @@ export function safePath(project, relative) {
 }
 
 export function parseJSON(value, fallback = {}) { return value == null ? fallback : JSON.parse(value); }
-
-// Domain selection is local to this project. Never publish the file contents,
-// inherit a parent's settings, or create a configuration while reading a snapshot.
-export function projectDomain(project) {
-  try {
-    const configured = readProjectDomain(project);
-    const legacy = !configured && ['.research-memory', 'controls.md'].some(name => {
-      try {
-        const stat = fs.lstatSync(safePath(project, name), { throwIfNoEntry: false });
-        return name === 'controls.md' ? stat?.isFile() : stat?.isDirectory();
-      } catch { return false; }
-    });
-    const domain = configured || (legacy ? 'research' : 'general');
-    const domainSource = configured ? 'configured' : legacy ? 'legacy' : 'default';
-    const file = fs.lstatSync(safePath(project, '.throughline/domain.json'), { bigint: true, throwIfNoEntry: false });
-    if (Boolean(file) !== Boolean(configured) || (file && (!file.isFile() || file.nlink !== 1n))) throw new Error('Changed domain');
-    const stamp = [domain, domainSource, file?.dev, file?.ino, file?.ctimeNs, file?.mtimeNs].join('/');
-    const domainVersion = '"' + createHash('sha256').update(stamp).digest('base64url') + '"';
-    return { domain, domainSource, domainVersion };
-  } catch { return { domain: null, domainSource: 'invalid', domainVersion: null }; }
-}
 
 function tableExists(db, name) {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
@@ -758,6 +736,9 @@ export class ProjectReader {
     const preview = id => { try { return id ? this.source(new URLSearchParams({ kind: 'document', id, limit: '1200' })).text : null; } catch { return null; } };
     const questionDoc = existingRecords.find(d => d.id === 'controls.md') || existingRecords.find(d => path.basename(d.id) === 'controls.md') || null;
     const stateDoc = existingRecords.find(d => d.id === 'state.md') || existingRecords.find(d => path.basename(d.id) === 'state.md') || null;
-    return { schemaVersion: 1, mode: 'live', observedAt: new Date().toISOString(), project: { ...projectDomain(this.project), name: path.basename(this.project), path: this.project, question: preview(questionDoc?.id), questionSource: questionDoc?.id || null, currentStatePreview: preview(stateDoc?.id) }, sources, ...data, totals, documents, operations: [], truncated: { tasks: totals.tasks == null ? null : totals.tasks - data.recentTasks.length, activity: totals.messages == null ? null : totals.messages + totals.patches + totals.validations - data.recentActivity.length, evidence: totals.memoryRecords == null ? null : totals.memoryRecords - data.recentEvidence.length } };
+    // A broken legacy profile blocks new intake but must not hide historical records.
+    let configurationWarning = false;
+    try { readProjectDomain(this.project); } catch { configurationWarning = true; }
+    return { schemaVersion: 1, mode: 'live', observedAt: new Date().toISOString(), project: { domain: 'research', ...(configurationWarning && { configurationWarning }), name: path.basename(this.project), path: this.project, question: preview(questionDoc?.id), questionSource: questionDoc?.id || null, currentStatePreview: preview(stateDoc?.id) }, sources, ...data, totals, documents, operations: [], truncated: { tasks: totals.tasks == null ? null : totals.tasks - data.recentTasks.length, activity: totals.messages == null ? null : totals.messages + totals.patches + totals.validations - data.recentActivity.length, evidence: totals.memoryRecords == null ? null : totals.memoryRecords - data.recentEvidence.length } };
   }
 }

@@ -1,4 +1,4 @@
 interface:
   display_name: "Throughline · 主线"
-  short_description: "Choose a domain and coordinate one verified delivery"
-  default_prompt: "Use $throughline to pick the right workflow for this project and deliver the result with evidence."
+  short_description: "Develop a novel research proposal beyond prior work"
+  default_prompt: "Use $throughline to find what the strongest prior work leaves open, develop a high-impact proposal and test its key assumption."

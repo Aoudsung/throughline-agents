@@ -1,14 +1,14 @@
 ---
 name: boost
-description: Improve one important result through a concrete alternative, an independent check and a targeted revision. Use for an explicit Boost request, a contested explanation, a difficult fix, or a draft with a consequential weakness.
+description: Challenge one research proposal, result, proof or experimental implementation with a credible alternative and an independent check. Use for explicit Boost requests or a consequential weakness in a specific scientific claim.
 license: MIT
 metadata:
-  version: "1.8.0"
+  version: "1.9.0"
 ---
 
 # Boost
 
-Return the strongest verified version of one answer, patch, argument or design. The user gets the result first, followed by the decisive check, what it changed and any remaining limit.
+Improve the research claim through a serious attempt to overturn it. When the mechanism fails, preserve the question and develop a replacement that makes a different prediction. Return the strongest revision, the decisive check and remaining uncertainty. For an open search for a new proposal use [Throughline discovery](../throughline/SKILL.md).
 
 ## Start with the actual candidate
 
@@ -18,9 +18,9 @@ Choose the route from the deliverable. Set it explicitly when wording is ambiguo
 
 | Route | Owner delivers | Fresh challenger does |
 |---|---|---|
-| `improvement` | A concrete revision and its advantage over the starting version | Construct a stronger replacement for the weakest part. Compare both on the same input and check for regressions. |
-| `investigation` | A source-linked explanation and a competing prediction | Seek the observation that separates the two explanations. Report what remains possible. |
-| `coding` | An applicable change and the original failing case | Replay the user path and a boundary case on that revision. Preserve any failing input. |
+| `improvement` | A revised mechanism, argument or study design and its advantage | Use the closest prior result to propose a weaker premise, new boundary case or improvement under matched conditions. |
+| `investigation` | A source-linked explanation and a competing prediction | Try a simpler account such as measurement bias or extra compute. Seek the observation that separates the two explanations. |
+| `coding` | A scoped change to research code and the original failing case | Replay the affected experiment entry point and a boundary case. Check that the metric and baseline remain comparable. |
 
 ## Make the second opinion useful
 
@@ -28,6 +28,6 @@ Use a separate session. Give it the original goal and permitted primary material
 
 - A failed requirement goes back to the owner with the failed input, expected and observed behavior, and evidence. The reviewer repeats that case on the repair and checks for collateral regressions.
 - A promising alternative includes the replacement itself and its tradeoff. The Lead requests a revision only if adopting it could materially improve the result. The existing owner applies it within scope. If it loses the comparison, keep the stronger version and explain why.
-- A pass needs a check the reviewer actually performed. Missing material is a blocker. Stop when another round would repeat the same observation. Preserve an unresolved limit rather than manufacturing a verdict.
+- Run affordable checks now within scope. If an input is missing, look for another observation that separates the predictions. Report what the reviewer actually checked and which inference remains uncertain.
 
 Use [the shared handoff protocol](../codex-research-orchestrator/references/work-modes.md) for the session-bound Bridge. Plan `mode: "boost"` with `specification.route` and `requireChecks: true`. Read the retest evidence when a step reopens. The Lead spot-checks the final candidate against the original goal. The user never has to relay a review.

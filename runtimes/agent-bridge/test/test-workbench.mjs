@@ -945,36 +945,32 @@ test('open workflow questions stay addressable individually on the overview and 
   assert.equal(db.getTaskById(job.id).metadata.workflow.status,'ready');
 });
 
-test('Throughline project settings are local, explicitly saved and version checked',async t=>{
+test('Workbench reports research mode and preserves legacy profiles and history',async t=>{
   const project=workspace(t),app=await appFor(t,{project});
   const snapshot=async ()=>(await request(app,'/api/snapshot')).body.project;
-  const change=(domain,version,extra={})=>request(app,'/api/domain',{method:'POST',body:{domain,...extra},headers:version?{'If-Match':version}:{}});
   const initial=await snapshot();
-  assert.equal(initial.domain,'general');
-  assert.equal(initial.domainSource,'default');
-  assert.equal((await change('research')).status,428);
-  assert.equal((await change('engineering',initial.domainVersion,{path:'elsewhere'})).status,400);
-  assert.equal((await change('unknown',initial.domainVersion)).status,400);
+  assert.equal(initial.domain,'research');
+  assert.equal(initial.configurationWarning,undefined);
   assert.deepEqual(fs.readdirSync(project),[]);
-  const selected=await change('writing',initial.domainVersion);
-  assert.equal(selected.status,200);
-  assert.equal(selected.body.domain,'writing');
-  const current=await snapshot();
-  assert.equal(current.domainVersion,selected.body.domainVersion);
-  assert.notEqual(current.domainVersion,initial.domainVersion);
-  assert.equal((await change('engineering',initial.domainVersion)).status,409);
+
+  fs.mkdirSync(path.join(project,'.throughline'));
   const file=path.join(project,'.throughline/domain.json');
-  const lock=path.join(project,'.throughline/domain.lock');
-  fs.writeFileSync(lock,'concurrent settings change');
-  assert.equal((await change('engineering',current.domainVersion)).status,409);
-  assert.equal(fs.readFileSync(lock,'utf8'),'concurrent settings change');
-  fs.unlinkSync(lock);
-  assert.equal(JSON.parse(fs.readFileSync(file)).domain,'writing');
+  const legacy='{"domain":"writing"}';
+  fs.writeFileSync(file,legacy);
+  assert.equal((await snapshot()).domain,'research');
+  assert.equal((await snapshot()).configurationWarning,undefined);
+  assert.equal((await request(app,'/api/domain',{method:'POST',body:{domain:'general'}})).status,404);
+  assert.equal(fs.readFileSync(file,'utf8'),legacy);
   assert.deepEqual(fs.readdirSync(project),['.throughline']);
-  fs.writeFileSync(file,'{"domain":"research","domain":"general"}');
-  assert.equal((await snapshot()).domainSource,'invalid');
-  assert.equal((await change('general',current.domainVersion)).status,409);
+
+  const saved=task(bridge(project,t),project);
+  const malformed='{"domain":"research","domain":"general"}';
+  fs.writeFileSync(file,malformed);
+  const current=await snapshot();
+  assert.equal(current.configurationWarning,true);
+  assert.equal(current.domain,'research');
+  assert.equal((await request(app,'/api/tasks/'+saved.id)).status,200);
   const sample=await appFor(t,{project,demo:true});
-  assert.equal((await request(sample,'/api/domain',{method:'POST',body:{domain:'writing'}})).status,403);
-  assert.equal(fs.readFileSync(file,'utf8'),'{"domain":"research","domain":"general"}');
+  assert.equal((await request(sample,'/api/domain',{method:'POST',body:{domain:'writing'}})).status,404);
+  assert.equal(fs.readFileSync(file,'utf8'),malformed);
 });

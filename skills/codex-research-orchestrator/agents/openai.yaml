@@ -1,4 +1,4 @@
 interface:
   display_name: "Throughline Research (legacy entry)"
-  short_description: "Research with focused authorship and constructive review"
-  default_prompt: "Use $codex-research-orchestrator to help me start or continue research: find the next useful step from my goal and the materials in this project."
+  short_description: "Continue research from existing evidence and decisions"
+  default_prompt: "Use $codex-research-orchestrator to resume this project from the current evidence and check the next research decision."

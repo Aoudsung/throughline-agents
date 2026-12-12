@@ -1,4 +1,4 @@
 interface:
   display_name: "Swarm"
-  short_description: "Reconcile parallel findings into one usable answer"
-  default_prompt: "Use $swarm to investigate independent parts, resolve conflicting evidence and deliver one integrated result."
+  short_description: "Reconcile independent research findings"
+  default_prompt: "Use $swarm to investigate the prior work and observed anomalies independently, then reconcile the evidence."

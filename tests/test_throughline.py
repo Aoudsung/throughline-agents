@@ -1,6 +1,8 @@
 """Throughline primary entry, project defaults and compatibility checks."""
 
+import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,13 +12,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = Path(".agents/skills")
 LEGACY = "codex-research-orchestrator"
-NEW = (
-    "throughline",
-    "throughline-general",
-    "throughline-engineering",
-    "throughline-writing",
-    "throughline-research",
-)
+NEW = ("throughline", "throughline-research")
+RETIRED = ("throughline-general", "throughline-engineering", "throughline-writing")
 PROFILE = Path(".throughline/domain.json")
 
 
@@ -61,26 +58,78 @@ class ThroughlineTests(unittest.TestCase):
         self.assertFalse((self.project / ".research-memory").exists())
         other = self.root / "another"
         self.cli("install", "--skill-only", project=other, script=entry)
-        self.assertTrue((other / SKILLS / "throughline-writing/SKILL.md").is_file())
+        self.assertTrue((other / SKILLS / "throughline-research/SKILL.md").is_file())
         self.assertFalse((other / ".research-orchestrator/runtime").exists())
 
-    def test_domain_is_explicit_idempotent_and_preserved(self):
-        self.assertEqual(self.cli("domain")["domain"], "general")
-        self.assertEqual(list(self.project.iterdir()), [])
-        (self.project / "controls.md").write_text("existing record")
+    def test_scientific_default_preserves_every_legacy_profile_and_project_notes(self):
         self.assertEqual(self.cli("domain")["domain"], "research")
-        saved = self.cli("domain", "--set", "engineering")
-        self.assertEqual(saved["changed"], [str(PROFILE)])
-        self.assertEqual(self.cli("domain", "--set", "engineering")["changed"], [])
-        older = self.cli("domain", "--set", "writing")["backup"]
-        self.assertEqual(json.loads((self.project / older / PROFILE).read_text())["domain"], "engineering")
+        self.assertEqual(list(self.project.iterdir()), [])
+        profile = self.project / PROFILE
+        profile.parent.mkdir()
+        (self.project / "controls.md").write_text("existing record")
+        for name in ("general", "research", "engineering", "writing"):
+            body = json.dumps({"domain": name})
+            profile.write_text(body)
+            status = self.cli("domain")
+            self.assertEqual((status["domain"], status["domain_source"]), ("research", "legacy"))
+            self.assertEqual(profile.read_text(), body)
         self.cli("install")
-        self.assertEqual(self.cli("doctor")["checks"]["domain"]["domain"], "writing")
+        self.assertEqual(self.cli("doctor")["checks"]["domain"]["domain"], "research")
         self.assertEqual(self.cli("install", "--upgrade")["changed"], [])
+        self.assertEqual(profile.read_text(), body)
         self.assertEqual((self.project / "controls.md").read_text(), "existing record")
         self.assertFalse((self.project / ".research-memory").exists())
 
-    def test_domain_invalid_files_and_races_are_preserved(self):
+    @unittest.skipUnless(shutil.which("node"), "Node.js 24+ required for plan preview")
+    def test_preview_is_local_and_survives_installation(self):
+        question = "已有相似研究，什么假设还可以放宽？"
+        preview = self.cli("discover", question)
+        self.assertEqual(list(self.project.iterdir()), [])
+        self.assertTrue(preview["preview"])
+        self.assertEqual(preview["changed"], [])
+        self.assertEqual((preview["route"], preview["mode"]), ("discovery", "teamwork"))
+        self.assertEqual(preview["plan"]["collaboration"]["objective"], question)
+        self.assertEqual(len(preview["plan"]["steps"]), 9)
+        self.assertTrue(all(not step["writeRoots"] for step in preview["plan"]["steps"]))
+        self.cli("install")
+        entry = self.project / SKILLS / "throughline/scripts/throughline.py"
+        self.assertEqual(self.cli("discover", question, script=entry)["plan"], preview["plan"])
+        for path in [".research-memory", ".agent-bridge", ".throughline"]:
+            self.assertFalse((self.project / path).exists())
+
+    def test_upgrade_retires_only_unchanged_managed_skills_with_backup(self):
+        self.cli("install", "--skill-only")
+        manifest = self.project / ".research-orchestrator/install.json"
+        receipt = json.loads(manifest.read_text())
+        receipt["version"] = "1.8.0"
+        for name in RETIRED:
+            rel = SKILLS / name
+            skill = self.project / rel / "SKILL.md"
+            skill.parent.mkdir()
+            skill.write_text("old " + name)
+            receipt["components"][str(rel)] = {
+                "kind": "collaboration-skill", "files": ["SKILL.md"],
+                "file_hashes": {"SKILL.md": hashlib.sha256(skill.read_bytes()).hexdigest()},
+            }
+        manifest.write_text(json.dumps(receipt))
+        (self.project / SKILLS / RETIRED[1] / "SKILL.md").write_text("personal change")
+        (self.project / SKILLS / RETIRED[2] / "extra.md").write_text("local file")
+        old = SKILLS / RETIRED[0]
+        args = ("install", "--upgrade", "--skill-only")
+        preview = self.cli(*args, "--dry-run")
+        self.assertIn(str(old), preview["planned_changes"])
+        self.assertTrue((self.project / old / "SKILL.md").exists())
+        applied = self.cli(*args)
+        self.assertEqual(applied["retired_skills"], [RETIRED[0]])
+        self.assertEqual(set(applied["preserved_legacy_skills"]), set(RETIRED[1:]))
+        self.assertFalse((self.project / old).exists())
+        self.assertNotIn(str(old), json.loads(manifest.read_text())["components"])
+        self.assertEqual((self.project / applied["backup"] / old / "SKILL.md").read_text(), "old " + RETIRED[0])
+        self.assertEqual((self.project / SKILLS / RETIRED[1] / "SKILL.md").read_text(), "personal change")
+        self.assertEqual((self.project / SKILLS / RETIRED[2] / "extra.md").read_text(), "local file")
+        self.assertEqual(self.cli(*args)["changed"], [])
+
+    def test_invalid_legacy_profiles_are_preserved(self):
         file = self.project / PROFILE
         file.parent.mkdir()
         for body in (
@@ -90,46 +139,45 @@ class ThroughlineTests(unittest.TestCase):
             " " * 17000,
         ):
             file.write_text(body)
-            self.cli("domain", "--set", "writing", code=2)
+            self.cli("domain", code=2)
             self.assertEqual(file.read_text(), body)
         file.unlink()
         outside = self.root / "outside"
         outside.write_text('{"domain":"general"}')
         file.symlink_to(outside)
-        self.cli("domain", "--set", "engineering", code=2)
+        self.cli("domain", code=2)
         self.assertEqual(outside.read_text(), '{"domain":"general"}')
         file.unlink()
         lock = file.with_suffix(".lock")
         lock.write_text("other writer")
-        self.cli("domain", "--set", "general", code=2)
+        self.cli("domain")
         self.assertEqual(lock.read_text(), "other writer")
         self.assertFalse(file.exists())
 
     def test_private_workflows_are_not_overwritten(self):
-        local = self.project / SKILLS / "throughline-writing/SKILL.md"
+        local = self.project / SKILLS / "throughline-research/SKILL.md"
         local.parent.mkdir(parents=True)
         local.write_text("independent workflow")
-        self.assertEqual(self.cli("install")["throughline_skills"]["throughline-writing"], "unmanaged")
+        self.assertEqual(self.cli("install")["throughline_skills"]["throughline-research"], "unmanaged")
         self.assertEqual(local.read_text(), "independent workflow")
         self.assertFalse(self.cli("doctor")["throughline_ready"])
 
     def test_memory_uses_project_controls_without_scientific_templates(self):
-        self.cli("domain", "--set", "writing")
-        (self.project / "brief.md").write_text("A short announcement")
+        (self.project / "brief.md").write_text("Observation protocol")
         init = self.cli("memory", "--", "init", "--control", "brief.md")
         self.assertEqual(init["controls"], ["brief.md"])
         entry = {
-            "author": "editor",
-            "title": "Style choice",
+            "author": "researcher",
+            "title": "Reference choice",
             "kind": "decision",
             "scope": "intro",
-            "summary": "Open with the date",
-            "body": "Put the date in the first sentence.",
+            "summary": "Compare matched observations",
+            "body": "Pair sensors at the same time.",
         }
         result = self.cli("memory", "--", "api", "record", data=json.dumps(entry))
         row = self.cli("memory", "--", "api", "read", data=json.dumps({"id": result["id"]}))
         self.assertEqual(row["summary"], entry["summary"])
-        self.assertEqual(self.cli("domain")["domain"], "writing")
+        self.assertEqual(self.cli("domain")["domain"], "research")
         self.assertFalse((self.project / "charter.md").exists())
 
 

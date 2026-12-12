@@ -137,7 +137,7 @@ export class DemoReader {
     });
     const health = summarizeHealth(this.data.health);
     return {
-      schemaVersion: 1, mode: 'demo', observedAt: new Date().toISOString(), project: { ...this.data.project, domain: 'research', domainSource: 'demo' },
+      schemaVersion: 1, mode: 'demo', observedAt: new Date().toISOString(), project: { ...this.data.project, domain: 'research' },
       sources: Object.fromEntries(['bridge','memory','records'].map(k => [k, { status: 'ready', path: null, detail: 'Fictional in-memory demo fixture' }])),
       control: { ...this.control },
       attention,
