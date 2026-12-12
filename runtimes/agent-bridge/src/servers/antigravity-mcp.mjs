@@ -1,8 +1,10 @@
 #!/usr/bin/env node
+import crypto from "node:crypto";
 import fs from "node:fs";
 import process from "node:process";
 import { McpStdioServer, detectCallerAgent } from "../core/mcp-server.mjs";
 import { BridgeDatabase } from "../core/bridge-db.mjs";
+import { resolveDispatchEffort } from "../core/dispatch-effort.mjs";
 import { registerBridgeTools, READ_ONLY_ANNOTATIONS } from "../core/bridge-tools.mjs";
 import { resolveBinary, runCommand } from "../core/process-runner.mjs";
 import {
@@ -42,15 +44,33 @@ function isBlindIsolatedTask(taskRecord, execution = null) {
 }
 
 /**
- * Check if `google-antigravity` Python SDK is available.
+ * Discover whether the installed SDK accepts an explicit effort.
  */
-async function checkPythonSdk(pythonBin = "python3") {
+async function checkPythonSdk(pythonBin = resolveBinary("python3") || "python3") {
   const res = await runCommand({
     command: pythonBin,
-    args: ["-c", "import google.antigravity; print('OK')"],
+    args: ["-c", `
+import inspect
+import json
+from google.antigravity import LocalAgentConfig
+
+try:
+    parameters = inspect.signature(LocalAgentConfig.__init__).parameters
+except (TypeError, ValueError):
+    parameters = {}
+effort_parameter = next((name for name in ("effort", "reasoning_effort")
+                         if name in parameters and parameters[name].kind in
+                         (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)), None)
+print(json.dumps({"effortParameter": effort_parameter}))
+`],
     timeoutMs: 8_000,
   });
-  return res.ok && res.stdout.includes("OK");
+  if (!res.ok) return null;
+  try {
+    return JSON.parse(res.stdout);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -59,6 +79,8 @@ async function checkPythonSdk(pythonBin = "python3") {
 async function runViaPythonSdk({
   prompt,
   model = null,
+  effort = null,
+  effortParameter = null,
   conversationId = null,
   systemInstructions = "",
   enableWriteCapabilities = false,
@@ -83,6 +105,13 @@ async def main():
         kwargs["capabilities"] = CapabilitiesConfig()
 
     sig = inspect.signature(LocalAgentConfig.__init__)
+    if payload.get("effort"):
+        effort_parameter = payload.get("effortParameter")
+        if effort_parameter not in sig.parameters:
+            print(json.dumps({"ok": False, "errorCode": "EFFORT_PARAMETER_UNSUPPORTED_BY_SDK",
+                              "error": "This SDK adapter cannot pass the requested reasoning effort."}))
+            return
+        kwargs[effort_parameter] = payload["effort"]
     if requested_model:
         if "model" in sig.parameters:
             kwargs["model"] = requested_model
@@ -125,6 +154,8 @@ if __name__ == "__main__":
     stdinText: JSON.stringify({
       prompt,
       model,
+      effort,
+      effortParameter,
       conversationId,
       systemInstructions,
       enableWriteCapabilities,
@@ -147,8 +178,12 @@ if __name__ == "__main__":
       };
     } catch {
       return {
-        ok: true,
+        ok: !effort,
         backend: "sdk",
+        ...(effort ? {
+          errorCode: "SDK_RESULT_INVALID",
+          error: "The SDK adapter returned an unreadable result for the requested effort.",
+        } : {}),
         actualModel: null,
         conversationId,
         response: res.stdout,
@@ -203,7 +238,7 @@ server.registerTool(
         effort: {
           type: "string",
           enum: ["low", "medium", "high", "xhigh", "max"],
-          description: "CLI reasoning effort for this invocation; requires a supported model variant.",
+          description: "Reasoning effort requested for this invocation. SDK support depends on the installed adapter.",
         },
         conversationId: {
           type: "string",
@@ -385,6 +420,36 @@ server.registerTool(
       });
     }
 
+    if (args.reuseWarmSession && isBlindIsolatedTask(taskRecord, execution)) {
+      throw new Error("Warm session reuse is prohibited on blind-isolated or independent tasks.");
+    }
+    const explicitConvId =
+      args.conversationId ||
+      taskRecord?.bound_conversation_id ||
+      taskRecord?.required_conversation_id ||
+      null;
+    const sameTaskResume = Boolean(explicitConvId && taskRecord &&
+      (explicitConvId === taskRecord.bound_conversation_id || explicitConvId === taskRecord.required_conversation_id));
+    const savedPrefix = sameTaskResume ? taskRecord.metadata?.sessionPrefixContract?.antigravity : null;
+    const prefix = savedPrefix && (!savedPrefix.sessionId || savedPrefix.sessionId === explicitConvId) ? savedPrefix : null;
+    const agyBin = backend === "cli" ? resolveBinary("agy", "AGY_BIN") : null;
+    const sdk = backend === "sdk" ? await checkPythonSdk() : null;
+    const effortRouting = agyBin || sdk || backend === "bridge"
+      ? await resolveDispatchEffort({
+          bridgeDb, target: "antigravity", model: requestedModel, cwd, args: { ...args, ...execution?.workRun }, task: taskRecord,
+          action: sameTaskResume ? "resume" : "exec", prompt: args.prompt, prefix,
+        })
+      : null;
+    if (effortRouting) bridgeDb.admitExecution();
+    if (sdk && effortRouting.effort && !sdk.effortParameter) {
+      return {
+        ok: false, backend: "sdk", taskId: taskRecord?.id || null,
+        errorCode: "EFFORT_PARAMETER_UNSUPPORTED_BY_SDK",
+        error: "This SDK adapter cannot pass the requested reasoning effort.",
+        retryable: false, effortRouting, effortApplied: false,
+      };
+    }
+
     if (!taskRecord) {
       taskRecord = bridgeDb.createTask({
         taskId: args.taskId || null,
@@ -405,6 +470,7 @@ server.registerTool(
           requiredConversationId: args.conversationId || null,
           writeRoots: effectiveWriteRoots,
           readRoots: effectiveReadRoots,
+          ...(backend === "bridge" ? { requestedEffortRouting: effortRouting } : {}),
         },
       });
     } else {
@@ -428,21 +494,14 @@ server.registerTool(
 
     const effectiveReqModel =
       requiredModel || taskRecord.required_model || null;
-    if (args.reuseWarmSession && isBlindIsolatedTask(taskRecord, execution)) {
-      throw new Error("Warm session reuse is prohibited on blind-isolated or independent tasks.");
-    }
-    const explicitConvId =
-      args.conversationId ||
-      taskRecord.bound_conversation_id ||
-      taskRecord.required_conversation_id ||
-      null;
+    const effectiveModel = requestedModel || effortRouting?.model || effectiveReqModel;
     const attemptId = `attempt-${crypto.randomUUID().slice(0, 12)}`;
     const warmHit =
-      !explicitConvId && args.reuseWarmSession
+      effortRouting && !explicitConvId && args.reuseWarmSession
         ? bridgeDb.findWarmReusableSession({
             agent: "antigravity",
             cwd,
-            model: effectiveReqModel,
+            model: effectiveModel,
             excludeTaskId: taskRecord.id,
             reserveForTaskId: taskRecord.id,
             attemptId,
@@ -453,7 +512,6 @@ server.registerTool(
 
     // 3. Try CLI (`agy`) if requested or auto
     if (backend === "cli" || backend === "auto") {
-      const agyBin = resolveBinary("agy", "AGY_BIN");
       if (agyBin) {
         const existingPrefix = effectiveConvId
           ? bridgeDb.resolveSessionPrefixContract({
@@ -471,7 +529,7 @@ server.registerTool(
           args.sandbox !== undefined
             ? args.sandbox !== false
             : existingPrefix?.sandbox !== false;
-        const effectiveEffort = args.effort ?? existingPrefix?.effort ?? null;
+        const effectiveEffort = effortRouting.effort;
         const finalReadRoots =
           args.readRoots ||
           (effectiveReadRoots.length > 0 ? effectiveReadRoots : existingPrefix?.readRoots || []);
@@ -485,8 +543,9 @@ server.registerTool(
             : existingPrefix?.forbiddenOperations || []);
 
         const prefixContract = {
-          model: effectiveReqModel,
+          model: effectiveModel,
           effort: effectiveEffort,
+          effortRouting,
           sandbox: effectiveSandbox,
           cwd,
           deliveryMode: effectiveDeliveryMode,
@@ -509,7 +568,7 @@ server.registerTool(
 
         const cliArgs = buildAgyCliArgs({
           prompt: args.prompt,
-          model: effectiveReqModel,
+          model: effectiveModel,
           conversationId: effectiveConvId,
           effort: effectiveEffort,
           sandbox: effectiveSandbox,
@@ -528,7 +587,7 @@ server.registerTool(
         };
 
         if (args.waitForCompletion === false && !execution) {
-          return launchDetachedCliExecution({
+          const dispatched = launchDetachedCliExecution({
             dbPath: bridgeDb.dbPath,
             agent: "antigravity",
             callerAgent: caller,
@@ -541,16 +600,18 @@ server.registerTool(
             timeoutMs,
             resumeSessionId: effectiveConvId,
             requiredModel: effectiveReqModel,
-            effectiveModel: effectiveReqModel,
+            effectiveModel,
             strictModel,
             customAliases,
             captureCommandEvidence: args.captureCommandEvidence === true,
             completeTaskOnExit: Boolean(args.completeTaskOnExit),
             autoWakeup: args.autoWakeup === true,
             prefixContract,
+            effortRouting,
             binding: taskRecord.binding,
             cacheReuse,
           });
+          return { ...dispatched, effortRouting };
         }
 
         let cliRes;
@@ -667,7 +728,7 @@ server.registerTool(
           bridgeDb.recordSession({
             agent: "antigravity",
             externalSessionId: actualConvId,
-            model: actualModel || effectiveReqModel || null,
+            model: actualModel || effectiveModel || null,
             cwd,
             lastPrompt: args.prompt,
             lastResponse: runtimeMeta.responseText || cliRes.stdout,
@@ -715,6 +776,7 @@ server.registerTool(
             ok: true,
             agent: "antigravity",
             backend: "cli",
+            effortRouting,
             taskId: taskRecord.id,
             cliTurnCompleted: true,
             ...(args.captureCommandEvidence ? { commandEvidence: runtimeMeta.commandEvidence } : {}),
@@ -782,22 +844,28 @@ server.registerTool(
 
     // 4. Try Python SDK if requested or auto
     if (backend === "sdk" || backend === "auto") {
-      const hasSdk = await checkPythonSdk();
-      if (hasSdk) {
-        bridgeDb.claimTask({
-          taskId: taskRecord.id,
-          agent: "antigravity",
-          conversationId: effectiveConvId,
-        });
-        const sdkRes = await runViaPythonSdk({
-          prompt: args.prompt,
-          model: effectiveReqModel,
-          conversationId: effectiveConvId,
-          systemInstructions: args.systemInstructions,
-          enableWriteCapabilities: args.enableWriteCapabilities,
-          cwd,
-          timeoutMs,
-        });
+      if (sdk) {
+        let sdkRes;
+        try {
+          bridgeDb.claimTask({
+            taskId: taskRecord.id,
+            agent: "antigravity",
+            conversationId: effectiveConvId,
+          });
+          sdkRes = await runViaPythonSdk({
+            prompt: args.prompt,
+            model: effectiveModel,
+            effort: effortRouting.effort,
+            effortParameter: sdk.effortParameter,
+            conversationId: effectiveConvId,
+            systemInstructions: args.systemInstructions,
+            enableWriteCapabilities: args.enableWriteCapabilities,
+            cwd,
+            timeoutMs,
+          });
+        } finally {
+          bridgeDb.clearTaskInFlightSession({ taskId: taskRecord.id, attemptId });
+        }
 
         if (sdkRes.ok) {
           if (effectiveReqModel && strictModel) {
@@ -818,6 +886,7 @@ server.registerTool(
                 fatal: true,
                 agent: "antigravity",
                 backend: "sdk",
+                effortRouting,
                 errorCode: modelCheck.code,
                 error: modelCheck.error,
                 retryable: false,
@@ -832,6 +901,12 @@ server.registerTool(
             conversationId: sdkRes.conversationId || null,
             modelSource: "python_sdk_runtime",
             strictModel: false,
+          });
+          bridgeDb.recordSessionPrefixContract({
+            taskId: taskRecord.id,
+            agent: "antigravity",
+            sessionId: sdkRes.conversationId,
+            contract: { model: effectiveModel, effort: effortRouting.effort, effortRouting },
           });
 
           const finalTask = args.completeTaskOnExit
@@ -853,6 +928,7 @@ server.registerTool(
             ok: true,
             agent: "antigravity",
             backend: "sdk",
+            effortRouting,
             taskId: taskRecord.id,
             cliTurnCompleted: true,
             taskCompleted: finalTask.status === "completed",
@@ -866,7 +942,11 @@ server.registerTool(
             durationMs: sdkRes.durationMs,
           };
         } else if (backend === "sdk") {
-          return sdkRes;
+          return {
+            ...sdkRes,
+            effortRouting,
+            ...(sdkRes.errorCode === "EFFORT_PARAMETER_UNSUPPORTED_BY_SDK" ? { effortApplied: false } : {}),
+          };
         }
       } else if (backend === "sdk") {
         throw new Error(
@@ -891,6 +971,8 @@ server.registerTool(
         requiredConversationId: effectiveConvId,
         cwd,
         type: "task_request",
+        effortRouting,
+        effortApplied: false,
         doNotRetryTools: preflight.doNotRetryTools,
         recommendedDeliveryMode: preflight.recommendedDeliveryMode,
       },
@@ -905,6 +987,8 @@ server.registerTool(
         ok: completedTask?.status === "completed",
         agent: "antigravity",
         backend: "bridge",
+        effortRouting,
+        effortApplied: false,
         taskId: taskRecord.id,
         binding: completedTask?.binding,
         taskPhase: {
@@ -928,6 +1012,8 @@ server.registerTool(
       agent: "antigravity",
       backend: "bridge",
       queuedInBridge: true,
+      effortRouting,
+      effortApplied: false,
       taskId: taskRecord.id,
       binding: refreshedTask.binding,
       taskPhase: {
@@ -1229,7 +1315,7 @@ server.registerTool(
       agent: "antigravity",
       cliInstalled: Boolean(agyBin),
       cliPath: agyBin,
-      pythonSdkInstalled: hasSdk,
+      pythonSdkInstalled: Boolean(hasSdk),
       macAppInstalled,
       bridgeDbPath: bridgeDb.dbPath,
       currentCursor: bridgeDb.getCurrentSeq(),

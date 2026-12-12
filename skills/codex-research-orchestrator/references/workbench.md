@@ -1,10 +1,13 @@
 # Optional Collaboration Workbench
 
-Start the visual Attention-First UI when requested by the user (requires complete bundle + Node.js 24+):
+Start the local workbench when requested by the user (requires complete bundle + Node.js 24+):
 ```sh
 python3 /path/to/project/.agents/skills/codex-research-orchestrator/scripts/research_setup.py workbench --project /path/to/project --open
 ```
 Add `--demo` for isolated demo mode or `--port 0` if the default port is busy; never commit the private loopback URL.
 
-- **Capabilities:** Displays `Needs human attention`, `HealthBoard` component status, `+1` human-priority queue, `Router: Off | Observe | Auto` controls, SQLite memory records, and bridge tasks/messages/patches/validations (`read` is strictly non-mutating).
-- **Controls:** Supports approving `observe` `would_dispatch` proposals, retrying circuit-broken deliveries, answering `bridge_handback` questions (`resolveHandback: true`), and toggling project-wide pause (blocks new execution admission while preserving reads and in-flight completions).
+Use the **中 / EN** control in the header to switch language. The overview shows the question, requests for a decision, recent tasks and findings. Choose a request to inspect it before answering. Saving a task is separate from launching it.
+
+- **Project details** opens local documents and source availability. Technical status includes service health and worker capacity.
+- **Tasks**, **Team**, **Findings** and **Updates** let the reader trace a result back to its sources. Report a missing source as unknown.
+- **Settings** controls message forwarding, access, appearance and the pause on new work. Existing calls can finish during a pause. Only approve an assignment or send a reply within the user's current authorization.

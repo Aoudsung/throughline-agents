@@ -46,11 +46,19 @@ class ResearchLintTests(unittest.TestCase):
         self.assertTrue(cli_json["ok"])
         self.assertEqual("passed", cli_json["status"])
 
+    def test_foreign_paths_are_flagged_without_copying_names_into_the_report(self):
+        for platform in ("Users", "home"):
+            name = "synthetic-other-owner"
+            (self.project / "README.md").write_text(f"/{platform}/{name}/example/notes.md\n")
+            report = research_lint.lint_project(self.project, strict=True)
+            self.assertIn("DOC-002", {x["rule"] for x in report["findings"]})
+            self.assertNotIn(name, json.dumps(report["findings"]))
+
     def test_detects_all_rule_families_read_only(self):
         # DOC-001 + DOC-002
         bloated_lines = ["禁止做 A"] * 10 + ["python3 scripts/research_memory.py context q"] * 4
         (self.project / "AGENTS.md").write_text(
-            "## 补充说明\n" + "\n".join(bloated_lines) + "\nSee DynaRT-RSI and research-log.md\n",
+            "## 补充说明\n" + "\n".join(bloated_lines) + "\nSee research-log.md\n",
             encoding="utf-8",
         )
         (self.project / "controls.md").write_text("forbid_claude_code: true\ndyschop/kimi-k2\n", encoding="utf-8")

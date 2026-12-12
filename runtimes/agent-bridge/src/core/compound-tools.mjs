@@ -13,17 +13,17 @@ import {
   WAKEUP_DRIVERS,
 } from "../domain/model.mjs";
 import {
-  buildDispatchPlan,
   getExplicitPiRoute,
   normalizeWorkloadAlias,
-  selectDispatchCandidate,
 } from "../domain/dispatch-planner.mjs";
 import {
   buildCollaborationRecoveryDigest,
   loadCollaboratorPolicy,
   saveCollaboratorPolicy,
 } from "./collaborator-registry.mjs";
-import { judgeTaskEffort } from "./effort-judge.mjs";
+import {
+  bindExistingPlan, childPrompt, forkAssignment, isEffortOverride, planAssignment, planTarget, readDispatchPlan, requestedEffort, resolveDispatchEffort,
+} from "./dispatch-effort.mjs";
 import { launchDetachedPiWorker } from "./pi-executor.mjs";
 import {
   buildAgyCliArgs,
@@ -90,7 +90,7 @@ function isBlindTask(taskRecord, execution = null, args = {}) {
   }
   if (!taskRecord) return false;
   return (
-    taskRecord.metadata?.isolationProfile === "blind" ||
+    ["blind", "blind_review"].includes(taskRecord.metadata?.isolationProfile) ||
     ["blind_review", "blind_analysis"].includes(taskRecord.metadata?.taskKind) ||
     Boolean(taskRecord.metadata?.workRunBinding?.independent)
   );
@@ -189,7 +189,7 @@ export function registerCompoundBridgeTools(
   addTool(
     {
       name: "bridge_inbox",
-      description: "Read/send/reply messages, wait (<=240s cache-safe), read spill cards, or use work board.",
+      description: "Messages, waits (≤240s), spill cards and board.",
       annotations: MUTATING_ANNOTATIONS,
       inputSchema: {
         type: "object",
@@ -337,6 +337,7 @@ export function registerCompoundBridgeTools(
           disposition: { type: "string", enum: ["complete", "partial"] },
           openQuestions: { type: "array", items: { type: "string" } },
           comparisonEvidence: { type: "object" },
+          check: { type: "object" },
           counterexample: { type: "object" },
           sourceRefs: { type: "array", items: { type: "string" } },
           artifactKind: { type: "string", enum: ["unified_diff", "baseline_copy"] },
@@ -354,6 +355,7 @@ export function registerCompoundBridgeTools(
           decisionId: { type: "string" },
           answer: { type: "string" },
           reasonCode: { type: "string" },
+          effort: { type: "string" },
           model: { type: "string" },
           sessionId: { type: "string" },
           toAgent: { type: "string" },
@@ -367,15 +369,17 @@ export function registerCompoundBridgeTools(
       switch (args.action) {
         case "claim": {
           if (args.collaborationTaskId) {
-            return claimCollaborationSession(bridgeDb.engine, args, actor);
+            const claimed = claimCollaborationSession(bridgeDb.engine, args, actor);
+            return { ...claimed, collaborationTaskId: args.collaborationTaskId };
           }
           const task = bridgeDb.claimTask({
             taskId: args.taskId,
             agent: callerAgent,
             conversationId: args.sessionId || actorSessionId || null,
             model: args.model || null,
+            effort: args.effort || null,
           });
-          return { ok: true, claimed: true, task };
+          return { ok: true, claimed: true, task, selectedEffort: task?.metadata?.effort || null };
         }
         case "submit_patch": {
           const patch = bridgeDb.submitPatch({
@@ -500,7 +504,7 @@ export function registerCompoundBridgeTools(
   addTool(
     {
       name: "bridge_dispatch",
-      description: "Atomic dispatch/resume/review/plan across codex, claude-code, antigravity, or pi (open-weight Kimi/DeepSeek only; PI Gemini disabled—use antigravity for Gemini) with worker MCP isolation and warm pool reuse.",
+      description: "Omit effort for Luna. Gemini via Antigravity. PI only Kimi/DeepSeek. Set sourceRecordIds at creation.",
       annotations: MUTATING_ANNOTATIONS,
       inputSchema: {
         type: "object",
@@ -518,7 +522,7 @@ export function registerCompoundBridgeTools(
           provider: { type: "string" },
           model: { type: "string" },
           requiredModel: { type: "string" },
-          effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
+          effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max", "ultra"] },
           cwd: { type: "string" },
           deliveryMode: { type: "string", enum: ["direct", "read_only", "mcp_structured_patch"] },
           sandbox: { type: "string", enum: ["read-only", "workspace-write", "danger-full-access"] },
@@ -526,6 +530,8 @@ export function registerCompoundBridgeTools(
           readRoots: { type: "array", items: { type: "string" } },
           writeRoots: { type: "array", items: { type: "string" } },
           forbiddenOperations: { type: "array", items: { type: "string" } },
+          sourceRecordIds: { type: "array", items: { type: "integer", minimum: 1 } },
+          collaborationTaskId: { type: "string" },
           contextFiles: { type: "array", items: { type: "string" } },
           configOverrides: { type: "array", items: { type: "string" } },
           supervisedWrites: { type: "boolean" },
@@ -541,14 +547,25 @@ export function registerCompoundBridgeTools(
     },
     async (args) => {
       const action = args.action || "exec";
+      if (args.collaborationTaskId !== undefined && action !== "create_task") {
+        throw new Error("Use collaborationTaskId only with create_task");
+      }
+      if (args.sourceRecordIds !== undefined && (action !== "create_task" ||
+          !Array.isArray(args.sourceRecordIds) || !args.sourceRecordIds.every(id => Number.isSafeInteger(id) && id > 0))) {
+        throw new Error("sourceRecordIds requires positive record IDs on create_task");
+      }
       if (action === "create_task") {
         if (args.target === "pi") throw new Error("Use exec with target=pi for a PI executor task");
         if (!args.prompt?.trim()) throw new Error("create_task requires a prompt");
-        return createBridgeTask({ ...args, requiredModel: args.requiredModel || args.model,
+        return createBridgeTask({ ...args, ...(args.sourceRecordIds && { metadata: { sourceRecordIds: args.sourceRecordIds } }), requiredModel: args.requiredModel || args.model,
           assignedTo: args.target === "auto" ? undefined : args.target,
           autoWakeup: args.autoWakeup ?? false });
       }
-      const original = args.taskId ? bridgeDb.getTaskById(args.taskId) : null;
+      let original = args.taskId ? bridgeDb.getTaskById(args.taskId) : null;
+      if (action === "fork" && original) {
+        args = forkAssignment(original, args);
+        original = null;
+      }
       if (args.supervisedWrites !== undefined) throw new Error("Select supervisedWrites when creating the member task");
       if (original?.metadata?.deliveryMode === "read_only" && args.deliveryMode && args.deliveryMode !== "read_only") {
         throw new Error("Dispatch cannot widen the task's read-only delivery mode");
@@ -565,83 +582,51 @@ export function registerCompoundBridgeTools(
       let selectedTarget = args.target && args.target !== "auto" ? args.target :
         (original && action !== "plan_only" ? (original.metadata?.executor || original.assigned_to) : null);
       let selectedModel = args.model || args.requiredModel || original?.required_model || null;
-      let selectedEffort = args.effort || original?.metadata?.effort || null;
-      let dispatchPlan = null;
+      let selectedEffort = requestedEffort(args);
+      let effortRouting = null;
+      let planId = action === "plan_only" ? null : args.planId || original?.metadata?.planId;
+      let dispatchPlan = readDispatchPlan(bridgeDb, planId);
+      if (dispatchPlan) {
+        if (original?.metadata?.planId && original.metadata.planId !== planId) {
+          throw new BridgeUserError(REASONS.DISPATCH_PLAN_MISMATCH, "Task already bound to another plan.");
+        }
+        const plannedTarget = planTarget(dispatchPlan);
+        if (selectedTarget && selectedTarget !== plannedTarget) {
+          throw new BridgeUserError(REASONS.DISPATCH_PLAN_MISMATCH, "Requested target conflicts with dispatch plan.");
+        }
+        selectedTarget = plannedTarget;
+        selectedModel ||= dispatchPlan.selectedModel;
+        selectedEffort ||= dispatchPlan.selectedEffort;
+        if (original && args.planId) {
+          bridgeDb.admitExecution();
+          original = bindExistingPlan(bridgeDb, original, dispatchPlan, selectedTarget, policy, args);
+        }
+      }
 
       if (action === "plan_only" || !selectedTarget) {
-        if (selectedTarget === "claude-code") {
-          throw new Error(
-            "claude-code is disabled for automatic research planning unless invoked directly with action='exec'."
-          );
-        }
-        if (
-          selectedTarget === "pi" &&
-          (args.sessionMode === "pinned" ||
-            isGeminiModelOrProvider(selectedModel, args.provider, customAliases))
-        ) {
-          throw new BridgeUserError(
-            REASONS.MODEL_CHANNEL_MISMATCH,
-            "PI Gemini channel (target='pi' / pi_pinned / google-vertex) is disabled on this machine; dispatch Gemini models via target='antigravity'."
-          );
-        }
-        const workload = args.workload || (args.blind ? "blind_review" : "coupled_core_impl");
-        const explicitChannel =
-          selectedTarget === "codex" || selectedTarget === "antigravity"
-            ? selectedTarget
-            : selectedTarget === "pi"
-              ? "pi_task_explicit"
-              : null;
-        const planReq = {
-          objective: args.prompt || "",
-          workload,
-          explicitModel: selectedModel,
-          explicitChannel,
-          isolationProfile: args.blind ? "blind_review" : null,
-          readRoots: args.readRoots || ["."],
-          writeRoots: args.writeRoots || [],
-          cwd,
-        };
-        const planCtx = { policy, activeTasks: bridgeDb.listTasks({ limit: 200 }) };
-        const preSelection = selectDispatchCandidate(planReq, planCtx);
-
-        let judged = null;
-        if (selectedEffort) {
-          judged = { effort: selectedEffort, source: "explicit_user", reason: "Explicit caller effort." };
-        } else if (!preSelection.fixedEffort && action === "plan_only") {
-          judged = await judgeTaskEffort({
-            bridgeDb,
-            objective: args.prompt || workload,
-            targetModel: preSelection.selectedModel,
-            selectedChannel: preSelection.selectedChannel,
-            provider: args.provider || preSelection.provider || null,
-            policy,
-            cwd,
-          });
-        }
-        dispatchPlan = buildDispatchPlan(planReq, planCtx, judged);
-        const planId = `plan-${crypto.randomUUID().slice(0, 12)}`;
-        bridgeDb.setContext({
-          key: `dispatch_plans:${planId}`,
-          value: JSON.stringify({ ...dispatchPlan, planId }),
-          updatedBy: callerAgent,
+        const decision = await planAssignment({
+          bridgeDb, callerAgent, cwd, policy, action, task: original,
+          args: { ...args, target: selectedTarget, model: selectedModel },
         });
+        planId = decision.planId;
+        dispatchPlan = decision.plan;
+        effortRouting = decision.effortRouting;
         if (action === "plan_only") {
           return { ok: true, action: "plan_only", planId, plan: dispatchPlan };
         }
-        selectedTarget =
-          dispatchPlan.executor === "pi"
-            ? "pi"
-            : dispatchPlan.selectedAgent || "codex";
-        selectedModel = selectedModel || dispatchPlan.selectedModel || null;
-        selectedEffort = selectedEffort || dispatchPlan.selectedEffort || null;
+        selectedTarget = planTarget(dispatchPlan);
+        selectedModel = dispatchPlan.selectedModel;
+        selectedEffort = dispatchPlan.selectedEffort;
       }
 
       if (!args.prompt && !original?.prompt) {
         throw new Error("bridge_dispatch requires prompt (or an existing taskId with prompt).");
       }
-      const prompt = args.prompt || original?.prompt || "";
+      const prompt = childPrompt(args.prompt || original?.prompt || "");
+      const forkOrigin = action === "fork" && selectedTarget === "codex" ? args.sessionId : null;
       const isBlindWorkload =
-        args.blind === true || normalizeWorkloadAlias(args.workload, "") === "blind_review";
+        args.blind === true || dispatchPlan?.isolationProfile === "blind_review" ||
+        normalizeWorkloadAlias(args.workload, "") === "blind_review";
       const deliveryMode =
         args.deliveryMode ||
         original?.metadata?.deliveryMode ||
@@ -650,7 +635,7 @@ export function registerCompoundBridgeTools(
       // Route PI directly to detached PI worker (open-weight magpie models only; Gemini on PI is disabled)
       if (selectedTarget === "pi") {
         const reqModel = selectedModel || dispatchPlan?.selectedModel;
-        const rawPiProvider = args.provider || original?.metadata?.provider || null;
+        const rawPiProvider = args.provider || original?.metadata?.provider || dispatchPlan?.provider || null;
         if (
           args.sessionMode === "pinned" ||
           isGeminiModelOrProvider(reqModel, rawPiProvider, customAliases)
@@ -661,12 +646,12 @@ export function registerCompoundBridgeTools(
           );
         }
         const explicitPiRoute = reqModel ? getExplicitPiRoute(policy, reqModel) : null;
-        const reqMode = args.sessionMode || original?.metadata?.sessionMode || "task_explicit";
+        const reqMode = args.sessionMode || original?.metadata?.sessionMode || dispatchPlan?.sessionMode || "task_explicit";
         const task =
           original ||
           bridgeDb.createTask({
             taskId: args.taskId || null,
-            planId: args.planId || null,
+            planId: planId || null,
             fromAgent: callerAgent,
             assignedTo: "antigravity",
             title: `bridge_dispatch(pi): ${prompt.slice(0, 50)}`,
@@ -683,7 +668,8 @@ export function registerCompoundBridgeTools(
               sessionMode: reqMode,
               provider: args.provider || explicitPiRoute?.provider || "magpie",
               ...(selectedEffort ? { effort: selectedEffort } : {}),
-              ...(args.blind ? { isolationProfile: "blind", taskKind: "blind_review" } : {}),
+              ...(effortRouting && { effortRouting }),
+              ...(isBlindWorkload ? { isolationProfile: dispatchPlan?.isolationProfile || "blind", taskKind: "blind_review" } : {}),
             },
           });
         const testRunnerModule =
@@ -700,7 +686,7 @@ export function registerCompoundBridgeTools(
           sessionId: args.sessionId || null,
           provider: args.provider || task.metadata?.provider || null,
           model: reqModel,
-          effort: selectedEffort,
+          effort: args.effort || null,
           contextFiles: args.contextFiles || [],
           timeoutMs: args.timeoutMs || 600_000,
           waitForCompletion: args.waitForCompletion !== false,
@@ -727,24 +713,37 @@ export function registerCompoundBridgeTools(
           args.readRoots || args.writeRoots || args.configOverrides || args.permissionMode === "bypassPermissions")) {
         throw new Error("Use the bound session, workspace and task permissions. Supervised steps require a separate evidence receipt.");
       }
-      const blind = isBlindTask(original, execution, args);
+      const blind = isBlindWorkload || isBlindTask(original, execution, args);
       if (args.reuseWarmSession === true && blind) {
         throw new Error("Warm session reuse is prohibited on blind-isolated or independent tasks.");
+      }
+
+      if (binary && !effortRouting) {
+        const prefix = action === "resume" && args.sessionId && !original
+          ? bridgeDb.resolveSessionPrefixContract({ agent: selectedTarget, sessionId: args.sessionId })
+          : null;
+        effortRouting = await resolveDispatchEffort({
+          bridgeDb, target: selectedTarget, model: selectedModel, cwd,
+          args: { ...args, ...execution?.workRun }, task: original,
+          action, prompt, prefix, policy, plan: dispatchPlan,
+        });
+        selectedModel ||= effortRouting.model;
+        selectedEffort = effortRouting.effort;
       }
 
       const taskRecord =
         original ||
         bridgeDb.createTask({
           taskId: args.taskId || null,
-          planId: args.planId || null,
+          planId: planId || null,
           fromAgent: callerAgent,
           assignedTo: selectedTarget,
           title: `bridge_dispatch(${selectedTarget}): ${prompt.slice(0, 50)}`,
           prompt,
           cwd,
           requiredModel: args.requiredModel || selectedModel || null,
-          requiredConversationId: args.sessionId || null,
-          boundConversationId: args.sessionId || null,
+          requiredConversationId: forkOrigin ? null : args.sessionId || null,
+          boundConversationId: forkOrigin ? null : args.sessionId || null,
           permissions: {
             readRoots: args.readRoots || [],
             writeRoots: args.writeRoots || [],
@@ -753,7 +752,8 @@ export function registerCompoundBridgeTools(
           metadata: {
             deliveryMode,
             ...(selectedEffort ? { effort: selectedEffort } : {}),
-            ...(blind ? { isolationProfile: "blind", taskKind: "blind_review" } : {}),
+            ...(effortRouting && { effortRouting }),
+            ...(blind ? { isolationProfile: dispatchPlan?.isolationProfile || "blind", taskKind: "blind_review" } : {}),
           },
         });
 
@@ -846,18 +846,19 @@ export function registerCompoundBridgeTools(
           deliveryMode !== "direct"
             ? "plan"
             : args.permissionMode || existingPrefix?.permissionMode || null;
-        effectiveEffort = selectedEffort ?? existingPrefix?.effort ?? null;
+        effectiveEffort = selectedEffort;
         const baseCodexOverrides = Array.isArray(args.configOverrides)
           ? args.configOverrides
           : stripBridgeMcpCodexOverrides(existingPrefix?.configOverrides || []);
         const mergedCodexOverrides = [
-          ...baseCodexOverrides,
+          ...baseCodexOverrides.filter(value => !isEffortOverride(value)),
           ...isolation.codexConfigOverrides,
         ];
 
         prefixContract = {
           model: selectedModel,
           effort: effectiveEffort,
+          effortRouting,
           sandbox: selectedTarget === "antigravity" ? true : effectiveSandbox,
           permissionMode: effectivePermissionMode,
           deliveryMode,
@@ -924,7 +925,8 @@ export function registerCompoundBridgeTools(
         if (selectedTarget === "codex") {
           return buildCodexExecCliArgs({
             isResume: Boolean(oneShotSessionId),
-            sessionId: oneShotSessionId,
+            isFork: Boolean(forkOrigin),
+            sessionId: forkOrigin || oneShotSessionId,
             tmpLastMsgFile,
             cwd,
             model: selectedModel,
@@ -981,6 +983,7 @@ export function registerCompoundBridgeTools(
               ok: execRes.ok,
               sessionId: parsed.sessionId || effectiveOneShotSessionId,
               actualModel: parsed.actualModel,
+              actualEffort: parsed.actualEffort || null,
               modelVerifiedBy: parsed.modelVerifiedBy || "cli_flag",
               response: parsed.response,
               cacheUsage: parsed.cacheUsage,
@@ -1051,7 +1054,7 @@ export function registerCompoundBridgeTools(
               prefixContract,
               appServerConfig: isolation.codexAppServerConfig,
               timeoutMs,
-              preferOneShot: supervised || action === "review",
+              preferOneShot: supervised || action === "review" || Boolean(forkOrigin),
             },
             runOneShot
           );
@@ -1099,6 +1102,8 @@ export function registerCompoundBridgeTools(
           bridgeDb.verifyAndBindTask({
             taskId: taskRecord.id,
             actualModel: outcome.actualModel || null,
+            actualEffort: outcome.actualEffort || null,
+            effortEvidence: outcome.effortEvidence || null,
             conversationId: finalSessionId,
             modelSource: outcome.modelVerifiedBy || "cli_flag",
             strictModel: false,
@@ -1146,6 +1151,9 @@ export function registerCompoundBridgeTools(
             sessionId: finalSessionId,
             actualModel: outcome.actualModel || null,
             effort: effectiveEffort,
+            effortRouting,
+            ...(planId && { planId }),
+            ...(outcome.actualEffort && { actualEffort: outcome.actualEffort, effortEvidence: outcome.effortEvidence || "runtime_reported" }),
             binding: finalTask.binding,
             ...(outcome.cacheUsage ? { usage: outcome.cacheUsage } : {}),
             cacheReuse: { ...cacheReuse, sessionId: finalSessionId },
@@ -1194,6 +1202,7 @@ export function registerCompoundBridgeTools(
                   metadata: {
                     outcome: turnResult.ok ? "delivered" : "retryable_failure",
                     asyncCliWorker: true,
+                    effortRouting,
                     ...(selfNotify ? { suppressWakeup: true } : {}),
                     transport: turnResult.transport || "daemon_warm_pool",
                     ok: Boolean(turnResult.ok),
@@ -1211,6 +1220,8 @@ export function registerCompoundBridgeTools(
           return {
             ok: true,
             asyncDispatched: true,
+            effort: effectiveEffort,
+            effortRouting,
             action,
             target: selectedTarget,
             transport: "daemon_warm_pool",
@@ -1223,7 +1234,7 @@ export function registerCompoundBridgeTools(
               "Daemon warm-pool async turn started. Use bridge_inbox(action=\"wait\") within the 240s cache-safe window; completion updates the task and posts a reactive inbox notice.",
           };
         }
-        return launchDetachedCliExecution({
+        const detached = await launchDetachedCliExecution({
           dbPath: bridgeDb.dbPath,
           supervisedWrites: supervised,
           agent: selectedTarget,
@@ -1246,6 +1257,7 @@ export function registerCompoundBridgeTools(
           binding: taskRecord.binding,
           cacheReuse,
         });
+        return { ...detached, effort: effectiveEffort, effortRouting };
       }
 
       return await executeTurnAndFinalize();
@@ -1265,7 +1277,7 @@ export function registerCompoundBridgeTools(
   addTool(
     {
       name: "bridge_status",
-      description: "Inspect bridge summary, task overview, task/session lists, warm pool stats, watchdog, or collaborator policy.",
+      description: "Inspect tasks, sessions, pool, watchdog or policy.",
       annotations: READ_ONLY_ANNOTATIONS,
       inputSchema: {
         type: "object",
@@ -1317,6 +1329,10 @@ export function registerCompoundBridgeTools(
           }
           return { ok: true, ...(args.detail && overview), taskId: task.id, title: task.title,
             attentionStage: overview.attentionStage, ...progress,
+            ...(task.metadata?.effortRouting && { effortRouting: task.metadata.effortRouting }),
+            ...(task.metadata?.executionObserved?.actualEffort && task.metadata.executionObserved.effortEvidence &&
+              { actualEffort: task.metadata.executionObserved.actualEffort,
+                effortEvidence: task.metadata.executionObserved.effortEvidence }),
             ...(task.metadata?.writeExecution && { writeExecution: task.metadata.writeExecution }),
             ...(task.result && { resultPreview: String(task.result).slice(0, 240) }),
             latestValidation: overview.latestValidation,
@@ -1377,17 +1393,23 @@ export function registerCompoundBridgeTools(
     addTool(
       {
         name: "research_memory",
-        description: "Query, assemble context, record, or export project SQLite research memory.",
+        description: "Research memory. Use focus for the next check and affected steps.",
         annotations: MUTATING_ANNOTATIONS,
         inputSchema: {
           type: "object",
           additionalProperties: false,
           required: ["action"],
           properties: {
-            action: { type: "string", enum: ["search", "read", "context", "record", "export"] },
+            action: { type: "string", enum: ["search", "read", "context", "record", "export", "focus"] },
             query: { type: "string" },
             id: { type: "integer", minimum: 1 },
             kind: { type: "string" },
+            probe: { type: "object" },
+            origin: { type: "string" },
+            external_key: { type: "string" },
+            relations: { type: "array", items: { type: "object" } },
+            ...Object.fromEntries(["depends_on", "allow", "required"].map(k => [k, { type: "array", items: { type: "integer" } }])),
+            target: { type: "integer" },
             title: { type: "string" },
             summary: { type: "string" },
             scope: { type: "string" },

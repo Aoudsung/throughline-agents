@@ -1,7 +1,9 @@
 #!/usr/bin/env node
+import crypto from "node:crypto";
 import process from "node:process";
 import { McpStdioServer, detectCallerAgent } from "../core/mcp-server.mjs";
 import { BridgeDatabase } from "../core/bridge-db.mjs";
+import { resolveDispatchEffort } from "../core/dispatch-effort.mjs";
 import { registerBridgeTools, READ_ONLY_ANNOTATIONS } from "../core/bridge-tools.mjs";
 import { resolveBinary, runCommand } from "../core/process-runner.mjs";
 import {
@@ -144,12 +146,12 @@ server.registerTool(
     const original = args.taskId ? bridgeDb.getTaskById(args.taskId) : null;
     const execution = captureWorkRunExecution(bridgeDb.engine, original, "claude-cli");
     const cwd = args.cwd || original?.cwd || process.cwd();
-    const effectiveModel = args.model || args.requiredModel || original?.required_model || null;
+    const requestedModel = args.model || args.requiredModel || null;
     const requiredModel = args.requiredModel || args.model || null;
     const customAliases = bridgeDb.getCollaboratorPolicy(cwd)?.modelAliases || null;
     if (args.requiredModel && args.model && !verifyModelMatch(args.requiredModel, args.model, "cli_flag", { customAliases }).ok) throw new Error("Requested model conflicts with requiredModel");
 
-    const taskRecord = bridgeDb.createTask({
+    const taskSpec = {
       taskId: args.taskId || null,
       fromAgent: defaultCaller,
       assignedTo: "claude-code",
@@ -160,16 +162,39 @@ server.registerTool(
       requiredModel,
       metadata: {
         mode: "cli_exec",
-        model: effectiveModel,
+        model: requestedModel || original?.required_model || null,
         permissionMode: args.permissionMode || null,
       },
-    });
+    };
+    const existingTask = original ? bridgeDb.createTask(taskSpec) : null;
 
-    const readiness = checkExecutionReadiness(taskRecord, "claude-cli", cwd);
-    if (!readiness.ok) return bridgeDb.engine.recordDispatchFailure(readiness.taskId, readiness);
+    const readiness = checkExecutionReadiness(existingTask, "claude-cli", cwd);
+    if (!readiness.ok) {
+      const failedTask = existingTask || bridgeDb.createTask(taskSpec);
+      return bridgeDb.engine.recordDispatchFailure(failedTask.id, readiness);
+    }
     if (readiness.deliveryMode !== "direct" && args.permissionMode && args.permissionMode !== "plan") throw new Error("Permission mode conflicts with the task delivery mode");
-    if (readiness.deliveryMode !== "direct") args = { ...args, permissionMode: "plan" };
 
+    if (claudeBin && args.reuseWarmSession && isBlindIsolatedTask(existingTask, execution)) {
+      throw new Error("Warm session reuse is prohibited on blind-isolated or independent tasks.");
+    }
+    const boundSessionId = existingTask?.bound_conversation_id;
+    const sameTaskResume = Boolean(boundSessionId && (!args.sessionId || args.sessionId === boundSessionId));
+    const savedPrefix = sameTaskResume ? existingTask.metadata?.sessionPrefixContract?.["claude-code"] : null;
+    const prefix = savedPrefix && (!savedPrefix.sessionId || savedPrefix.sessionId === boundSessionId) ? savedPrefix : null;
+    const effortRouting = await resolveDispatchEffort({
+      bridgeDb, target: "claude-code", model: requestedModel, cwd, args: { ...args, ...execution?.workRun }, task: existingTask,
+      action: sameTaskResume ? "resume" : "exec", prompt: args.prompt, prefix,
+    });
+    bridgeDb.admitExecution();
+    const effectiveModel = requestedModel || effortRouting.model || existingTask?.required_model || null;
+    const taskRecord = existingTask || bridgeDb.createTask({
+      ...taskSpec,
+      metadata: {
+        ...taskSpec.metadata,
+        ...(!claudeBin ? { requestedEffortRouting: effortRouting } : {}),
+      },
+    });
     if (!claudeBin) {
       if (args.waitForBridgeIfCliMissing) {
         const completed = await bridgeDb.waitForTask({
@@ -179,6 +204,8 @@ server.registerTool(
         return {
           ok: completed?.status === "completed",
           mode: "bridge_queue",
+          effortRouting,
+          effortApplied: false,
           taskId: taskRecord.id,
           binding: completed?.binding,
           task: completed,
@@ -188,6 +215,8 @@ server.registerTool(
       return {
         ok: false,
         queuedInBridge: true,
+        effortRouting,
+        effortApplied: false,
         taskId: taskRecord.id,
         binding: taskRecord.binding,
         error:
@@ -195,10 +224,6 @@ server.registerTool(
           taskRecord.id +
           ").",
       };
-    }
-
-    if (args.reuseWarmSession && isBlindIsolatedTask(original || taskRecord, execution)) {
-      throw new Error("Warm session reuse is prohibited on blind-isolated or independent tasks.");
     }
 
     const attemptId = `attempt-${crypto.randomUUID().slice(0, 12)}`;
@@ -226,12 +251,14 @@ server.registerTool(
 
     const effectivePrefixArgs = {
       model: effectiveModel || existingPrefix?.model || null,
-      effort: args.effort ?? existingPrefix?.effort ?? null,
+      effort: effortRouting.effort,
       systemPrompt: args.systemPrompt ?? existingPrefix?.systemPrompt ?? null,
       appendSystemPrompt:
         args.appendSystemPrompt ?? existingPrefix?.appendSystemPrompt ?? null,
       permissionMode:
-        args.permissionMode ?? existingPrefix?.permissionMode ?? null,
+        readiness.deliveryMode !== "direct"
+          ? "plan"
+          : args.permissionMode ?? existingPrefix?.permissionMode ?? null,
       maxTurns: args.maxTurns ?? null,
       allowedTools: Array.isArray(args.allowedTools)
         ? args.allowedTools
@@ -253,6 +280,7 @@ server.registerTool(
     const prefixContract = {
       model: effectivePrefixArgs.model,
       effort: effectivePrefixArgs.effort,
+      effortRouting,
       systemPrompt: effectivePrefixArgs.systemPrompt,
       appendSystemPrompt: effectivePrefixArgs.appendSystemPrompt,
       permissionMode: effectivePrefixArgs.permissionMode,
@@ -285,7 +313,7 @@ server.registerTool(
     };
 
     if (args.waitForCompletion === false && !execution) {
-      return launchDetachedCliExecution({
+      const dispatched = launchDetachedCliExecution({
         dbPath: bridgeDb.dbPath,
         agent: "claude-code",
         callerAgent: defaultCaller,
@@ -303,9 +331,11 @@ server.registerTool(
         customAliases,
         completeTaskOnExit: Boolean(args.completeTaskOnExit),
         prefixContract,
+        effortRouting,
         binding: taskRecord.binding,
         cacheReuse,
       });
+      return { ...dispatched, effortRouting };
     }
 
     let execResult;
@@ -393,6 +423,7 @@ server.registerTool(
       return {
         ok: true,
         agent: "claude-code",
+        effortRouting,
         sessionId: effectiveSessionId,
         taskId: taskRecord.id,
         binding: finalTask.binding,
@@ -531,7 +562,7 @@ server.registerTool(
 
     const boundTask = args.taskId ? bridgeDb.getTaskById(args.taskId) : null;
     if (args.taskId && !boundTask) throw new Error("Task not found");
-    captureWorkRunExecution(bridgeDb.engine, boundTask, "claude-cli resume");
+    const execution = captureWorkRunExecution(bridgeDb.engine, boundTask, "claude-cli resume");
     if (boundTask) {
       bridgeDb.createTask({ taskId: args.taskId, assignedTo: "claude-code", requiredModel: args.model, cwd: args.cwd });
       if (!boundTask.bound_conversation_id || (args.sessionId && args.sessionId !== boundTask.bound_conversation_id)) throw new Error("Resume session binding mismatch or missing identity");
@@ -553,9 +584,16 @@ server.registerTool(
       agent: "claude-code",
       sessionId: targetSessionId,
     });
+    const savedPrefix = boundTask ? boundTask.metadata?.sessionPrefixContract?.["claude-code"] : existingPrefix;
+    const prefix = savedPrefix && (!savedPrefix.sessionId || savedPrefix.sessionId === targetSessionId) ? savedPrefix : null;
+    const effortRouting = await resolveDispatchEffort({
+      bridgeDb, target: "claude-code", model: args.model || null, cwd, args: { ...args, ...execution?.workRun }, task: boundTask,
+      action: "resume", prompt: args.prompt, prefix,
+    });
+    bridgeDb.admitExecution();
     const effectiveArgs = {
-      model: args.model || boundTask?.required_model || existingPrefix?.model || null,
-      effort: args.effort ?? existingPrefix?.effort ?? null,
+      model: args.model || effortRouting.model || boundTask?.required_model || existingPrefix?.model || null,
+      effort: effortRouting.effort,
       permissionMode:
         readiness.deliveryMode !== "direct"
           ? "plan"
@@ -603,7 +641,7 @@ server.registerTool(
         taskId: args.taskId || null,
         agent: "claude-code",
         sessionId: effectiveSessionId,
-        contract: effectiveArgs,
+        contract: { ...effectiveArgs, effortRouting },
       });
       bridgeDb.recordSession({
         agent: "claude-code",
@@ -617,6 +655,7 @@ server.registerTool(
 
     return {
       ok: isSuccess,
+      effortRouting,
       errorCode: parsed.permissionDenials?.length ? "CLI_PERMISSION_DENIED" : undefined,
       permissionDenials: parsed.permissionDenials,
       agent: "claude-code",
@@ -699,6 +738,11 @@ server.registerTool(
     }
     const fullPrompt = parts.join("\n\n");
 
+    const effortRouting = await resolveDispatchEffort({
+      bridgeDb, target: "claude-code", model: args.model || null, cwd, args, task: null,
+      action: "review", prompt: fullPrompt, prefix: null,
+    });
+    bridgeDb.admitExecution();
     if (!claudeBin) {
       const task = bridgeDb.createTask({
         fromAgent: defaultCaller,
@@ -707,10 +751,13 @@ server.registerTool(
         prompt: fullPrompt,
         cwd,
         priority: "high",
+        metadata: { requestedEffortRouting: effortRouting },
       });
       return {
         ok: false,
         queuedInBridge: true,
+        effortRouting,
+        effortApplied: false,
         taskId: task.id,
         error:
           "Claude Code CLI binary ('claude') not found. Queued review task in shared bridge.",
@@ -723,13 +770,15 @@ server.registerTool(
           sessionId: args.sessionId,
         })
       : null;
+    const prefixContract = {
+      ...(existingPrefix || {}),
+      model: args.model || effortRouting.model || existingPrefix?.model || null,
+      effort: effortRouting.effort,
+      effortRouting,
+      permissionMode: "plan",
+    };
     const cliArgs = buildClaudeCliArgs(
-      {
-        ...(existingPrefix || {}),
-        model: args.model || existingPrefix?.model || null,
-        effort: args.effort ?? existingPrefix?.effort ?? null,
-        permissionMode: "plan",
-      },
+      prefixContract,
       { resumeSessionId: args.sessionId || null }
     );
 
@@ -756,6 +805,7 @@ server.registerTool(
     return {
       ok: execResult.ok && !parsed.isError,
       agent: "claude-code",
+      effortRouting,
       sessionId: effectiveSessionId,
       reviewOutput: parsed.response,
       ...(parsed.cacheUsage ? { usage: parsed.cacheUsage } : {}),

@@ -31,8 +31,8 @@ STANCES = ("abductive_pioneer", "deductive_auditor", "zero_drift_executor")
 ROLE_CONTRACTS = {
     "researcher": "Own problem formulation, mechanism hypotheses, falsifiable claim-bound checks, and synthesis (Codex Lead coordinator never edits business code directly).",
     "reviewer": "Independent blind_review / formal_falsification via GPT Astra (never Gemini Carbon); surface counterexamples, tail failures, and fallback/coupling bloat.",
-    "implementer": "Execute scoped code & real-benchmark validation via Gemini Argon (pinned PI first, Antigravity fallback), GPT Sol (project catalog), or PI Kimi/DeepSeek (one active writer per target path; complete core + baselines before formal runs).",
-    "brainstormer": "Web Pro chief macro architect + Gemini Carbon (pinned PI first, Antigravity fallback) mechanism co-designer; search first-principles endogenous operators with zero fallback/wrapper layers.",
+    "implementer": "Execute scoped code & real-benchmark validation via Gemini Argon (Antigravity only), GPT Sol (project catalog), or PI Kimi/DeepSeek (one active writer per target path; complete core + baselines before formal runs).",
+    "brainstormer": "Web Pro chief macro architect + Gemini Carbon (Antigravity only) mechanism co-designer; search first-principles endogenous operators with zero fallback/wrapper layers.",
     "optimizer": "Promote recurring process failures into automated lint/admission guards rather than bloating AGENTS.md or instruction prose.",
     "fact_observer": "Codex default/explorer read-only role paired with gpt-6-luna (low) for remote server scheduling (free VRAM >= peak + margin, excluding faulty GPUs) and 15-min Web Pro status checks (never invoke agent_type='Luna' for monitoring).",
 }
@@ -263,7 +263,7 @@ def positive_id(value):
 
 
 class Memory:
-    def __init__(self, project, controls=None):
+    def __init__(self, project, controls=None, *, read_only=False):
         self.project = Path(project).resolve()
         if not self.project.is_dir():
             raise MemoryError("Project directory does not exist")
@@ -273,13 +273,15 @@ class Memory:
             raise MemoryError("Memory is not initialized; run init with explicit control files")
         requested = None
         if controls is not None:
+            if read_only:
+                raise MemoryError("Cannot initialize read-only memory")
             if not controls:
                 raise MemoryError("At least one control file is required")
             requested = list(dict.fromkeys(self.path_name(value) for value in controls))
             for value in requested:
                 self.read_source(value)
             directory.mkdir(exist_ok=True)
-        self.db = sqlite3.connect(database)
+        self.db = sqlite3.connect(database.as_uri() + '?mode=ro', uri=True) if read_only else sqlite3.connect(database)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
         try:
@@ -298,7 +300,8 @@ class Memory:
             if config.get("version") != "1" or cfg_proj != self.project:
                 raise MemoryError("Memory database belongs to another project or unsupported schema")
             self.controls = json.loads(config["controls"])
-            self._upgrade_database()
+            if not read_only:
+                self._upgrade_database()
         except Exception:
             self.db.close()
             raise
@@ -437,6 +440,8 @@ class Memory:
                 if self.record(dependency)["state"] not in {"current", "historical"}:
                     raise MemoryError("Cannot rely on unavailable dependency " + str(dependency))
             if supersedes is not None:
+                if self.record(supersedes).get('probe_json'):
+                    raise MemoryError('Use record to revise a probe, or withdraw it explicitly')
                 if self.record(supersedes)["state"] not in {"current", "needs_review"}:
                     raise MemoryError("Supersession target is already superseded or withdrawn")
                 if supersedes in self.closure(dependencies):
@@ -467,6 +472,9 @@ class Memory:
         if self.record(record_id).get("storage") != "database":
             self.check([record_id])
         row = self.record(record_id)
+        probe = row.pop('probe_json', None)
+        if probe:
+            row['probe'] = json.loads(probe)
         row["depends_on"] = self.dependencies(record_id)
         row["relations"] = [dict(r) for r in self.db.execute("SELECT type,target FROM relations WHERE record_id=?", (record_id,))]
         return row
@@ -722,7 +730,7 @@ class Memory:
                 'version': 'INTEGER NOT NULL DEFAULT 1', 'author': "TEXT NOT NULL DEFAULT ''",
                 'topic': "TEXT NOT NULL DEFAULT ''", 'round': "TEXT NOT NULL DEFAULT ''",
                 'origin': "TEXT NOT NULL DEFAULT ''", 'external_key': 'TEXT',
-                'aliases': "TEXT NOT NULL DEFAULT '[]'", 'request_json': 'TEXT'
+                'aliases': "TEXT NOT NULL DEFAULT '[]'", 'request_json': 'TEXT', 'probe_json': 'TEXT'
             }.items():
                 if column not in columns:
                     self.db.execute('ALTER TABLE records ADD COLUMN '+column+' '+definition)
@@ -731,10 +739,195 @@ class Memory:
             self.db.execute('CREATE TABLE IF NOT EXISTS relations(record_id INTEGER REFERENCES records(id), type TEXT NOT NULL, target INTEGER REFERENCES records(id), PRIMARY KEY(record_id,type,target))')
             self.db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS database_fts USING fts5(title,summary,scope,body,aliases, tokenize='trigram')")
 
+    def _probe_dependencies(self, data, old):
+        """Validate the optional decision contract under the same lock as the record."""
+        probe = data.get('probe')
+        if old and old['probe_json'] and (probe is None or old['kind'] != data['kind']):
+            raise MemoryError('A probe revision must preserve its record kind and contract')
+        if probe is None:
+            return []
+        if not isinstance(probe, dict):
+            raise MemoryError('probe must be an object')
+
+        def text(value, field):
+            if not isinstance(value, str) or not value.strip() or len(value) > 500:
+                raise MemoryError(field + ' must contain 1–500 characters')
+            return ' '.join(value.casefold().split())
+
+        if data['kind'] == 'question':
+            if set(probe) - {'a', 'b', 'owner', 'blocks', 'cost'}:
+                raise MemoryError('Unknown question probe field')
+            for branch in ('a', 'b'):
+                branch_data = probe.get(branch)
+                if not isinstance(branch_data, dict) or set(branch_data) - {'prediction', 'action', 'stop'} or not {'prediction', 'action'} <= branch_data.keys():
+                    raise MemoryError('Each of a and b needs a prediction and an action')
+            for field in ('prediction', 'action'):
+                if text(probe['a'][field], field) == text(probe['b'][field], field):
+                    raise MemoryError('Branches need distinct ' + field + 's')
+            text(probe.get('owner', data['author']), 'owner')
+            blocks = probe.get('blocks', [])
+            if not isinstance(blocks, list) or len(blocks) > 32 or len({text(b, 'block') for b in blocks}) != len(blocks):
+                raise MemoryError('blocks must name up to 32 distinct affected steps')
+            for branch in ('a', 'b'):
+                stopped = probe[branch].get('stop', [])
+                if not isinstance(stopped, list) or any(step not in blocks for step in stopped):
+                    raise MemoryError('A stop list can only name affected steps declared in blocks')
+            if probe.get('cost', 'standard') not in ('small', 'standard', 'large'):
+                raise MemoryError('cost must be small, standard or large')
+            return []
+
+        if data['kind'] != 'decision' or set(probe) - {'addressed'} != {'question', 'outcome', 'evidence'}:
+            raise MemoryError('A decision probe requires question, outcome and evidence')
+        qid = positive_id(probe['question'])
+        question = self.record(qid)
+        if question['kind'] != 'question' or not question['probe_json'] or question['state'] != 'current':
+            raise MemoryError('Use the current probe question ID')
+        if data['scope'] != question['scope']:
+            raise MemoryError('Decision scope must match the question. Revise the question for changed conditions.')
+        if probe['outcome'] not in ('a', 'b', 'inconclusive', 'invalid'):
+            raise MemoryError('Outcome must be a, b, inconclusive or invalid')
+        evidence = probe['evidence']
+        if not isinstance(evidence, list) or not evidence:
+            raise MemoryError('Cite at least one current observation')
+        for rid in evidence:
+            row = self.record(rid)
+            if row['scope'] != question['scope']:
+                raise MemoryError('Evidence scope must match the probe scope')
+            if row['kind'] != 'evidence' or row['state'] != 'current' or not (row['origin'].strip() or row['source']):
+                raise MemoryError('Cite current evidence with an origin or file source')
+        existing = self.db.execute("""SELECT id FROM records WHERE kind='decision'
+            AND state IN ('current','needs_review') AND json_extract(probe_json,'$.question')=?""", (qid,)).fetchone()
+        if existing and (not old or old['id'] != existing['id']):
+            raise MemoryError('Decision already exists. Revise record ' + str(existing['id']) + ' with a reason.')
+        if old and old['probe_json'] and json.loads(old['probe_json'])['question'] != qid:
+            raise MemoryError('A decision revision cannot switch question versions')
+        addressed = probe.get('addressed', {})
+        if not isinstance(addressed, dict):
+            raise MemoryError('addressed maps record IDs to review reasons')
+        for key, reason in addressed.items():
+            if not isinstance(key, str) or not re.fullmatch('[1-9][0-9]{0,17}', key):
+                raise MemoryError('Use record IDs as addressed keys')
+            text(reason, 'review reason')
+            self.record(int(key))
+        # A critique can depend on the previous decision. Dispositions are citations,
+        # not causal dependencies on the decision being superseded.
+        return [qid, *evidence]
+
+    def _changed_sources(self, refs):
+        drift = []
+        for rid in sorted(refs):
+            source = self.record(rid)
+            if source['storage'] != 'file' or source['state'] != 'current':
+                continue
+            try:
+                if self.read_source(source['source']) != source['body']:
+                    drift.append(rid)
+            except MemoryError:
+                drift.append(rid)
+        return drift
+
+    def focus(self, id=None):
+        """Lead-only projection. No jobs, scientific verdicts or permissions are created."""
+        if self.db.in_transaction:
+            return self._focus_snapshot(id)
+        with self.db:
+            self.db.execute('BEGIN')
+            return self._focus_snapshot(id)
+
+    def _focus_snapshot(self, id):
+        if id is not None:
+            positive_id(id)
+        if 'probe_json' not in {r[1] for r in self.db.execute('PRAGMA table_info(records)')}:
+            if id is not None:
+                raise MemoryError('No active probe for this question ID')
+            return None
+        questions = self.db.execute("""SELECT id FROM records WHERE probe_json IS NOT NULL
+            AND kind='question' AND state IN ('current','needs_review') AND (? IS NULL OR id=?) ORDER BY id""", (id, id)).fetchall()
+        if not questions:
+            if id is not None:
+                raise MemoryError('No active probe for this question ID')
+            return None
+        items = []
+        for row in questions:
+            q = self.record(row['id'])
+            plan = json.loads(q['probe_json'])
+            answer = self.db.execute("""SELECT r.* FROM dependencies d JOIN records r ON r.id=d.record_id
+                WHERE d.dependency_id=? AND r.kind='decision' AND r.state IN ('current','needs_review')
+                AND json_extract(r.probe_json,'$.question')=?""", (q['id'], q['id'])).fetchone()
+            outcome = json.loads(answer['probe_json']) if answer else {}
+            evidence = outcome.get('evidence', [])
+            reviewed = set(map(int, outcome.get('addressed', {})))
+            refs = self.closure([answer['id'] if answer else q['id']])
+            drift = self._changed_sources(refs)
+            # Carry outstanding objections across same-scope editorial revisions.
+            # An earlier file snapshot is historical, so only live inputs are checked for drift.
+            for rid in list(refs):
+                record = self.record(rid)
+                while record['supersedes'] and record['supersedes'] not in refs:
+                    previous = self.record(record['supersedes'])
+                    if previous['scope'] != record['scope']:
+                        break
+                    refs.add(previous['id'])
+                    record = previous
+            signals = set()
+            for rid in refs:
+                for link in self.db.execute("""SELECT r.id, r.state, l.type FROM relations l JOIN records r ON r.id=l.record_id
+                    WHERE l.target=? AND r.state IN ('current','needs_review')
+                    AND l.type IN ('refutes','conflicts','limits','supports')""", (rid,)):
+                    if link['type'] == 'supports':
+                        # A new observation can unblock a previously invalid check.
+                        if rid != q['id'] or link['state'] != 'current' or link['id'] in evidence:
+                            continue
+                        if answer and (outcome['outcome'] in ('a', 'b') or link['id'] <= answer['id']):
+                            continue
+                    if link['id'] == q['id'] or (answer and link['id'] == answer['id']):
+                        continue
+                    if link['id'] not in reviewed:
+                        signals.add(link['id'])
+            chosen = outcome.get('outcome')
+            if drift:
+                state, action = 'recheck', 'Refresh changed file evidence before proceeding: ' + str(drift)
+            elif q['state'] != 'current' or (answer and answer['state'] != 'current'):
+                state, action = 'recheck', (q if q['state'] != 'current' else answer)['state_reason']
+            elif signals:
+                state, action = 'assess', 'Check the new material against the predictions and scope before proceeding.'
+            elif chosen in ('a', 'b'):
+                state, action = 'decided', plan[chosen]['action']
+            elif answer:
+                state, action = chosen, answer['summary']
+            else:
+                state, action = 'test', q['body']
+            items.append({
+                'id': q['id'], 'version': q['version'], 'question': q['title'], 'scope': q['scope'],
+                'decision': q['summary'], 'test': q['body'], 'a': plan['a'], 'b': plan['b'],
+                'owner': plan.get('owner', q['author']), 'blocks': plan.get('blocks', []),
+                'cost': plan.get('cost', 'standard'), 'state': state, 'next': action,
+                'decision_id': answer['id'] if answer else None, 'recorded_outcome': chosen,
+                'evidence': evidence, 'unassessed': sorted(signals),
+                'hold': plan.get('blocks', []) if state != 'decided' else [],
+                'stop': plan[chosen].get('stop', []) if state == 'decided' else [],
+            })
+        # Pending validity checks first, then more affected work, cheaper checks, stable ID.
+        def priority(item):
+            stage = {'recheck': 0, 'assess': 1, 'decided': 3}.get(item['state'], 2)
+            return (stage, -len(item['blocks']), ('small','standard','large').index(item['cost']), item['id'])
+        items.sort(key=priority)
+        pending = [item for item in items if item['state'] != 'decided']
+        def affected(state):
+            return [{'id': item['id'], 'scope': item['scope'], 'steps': item[state]}
+                    for item in items if item[state]]
+
+        return {'current': pending[0] if pending else None,
+                'other_pending': [item['id'] for item in pending[1:]],
+                'hold': affected('hold'), 'stop': affected('stop'),
+                'decided': [{'id': item['id'], 'decision_id': item['decision_id'], 'next': item['next'],
+                             'outcome': item['recorded_outcome'], 'evidence': item['evidence'], 'scope': item['scope']}
+                            for item in items if item['state'] == 'decided']}
+
     def save(self, data, strict_hygiene=False):
         if not isinstance(data, dict):
             raise MemoryError('Record must be an object')
-        fields = {'kind','title','summary','scope','body','author','topic','round','origin','external_key','object_key','aliases','claim_status','depends_on','relations','supersedes','expected_revision','reason','state'}
+        fields = {'kind','title','summary','scope','body','author','topic','round','origin','external_key','object_key','aliases','claim_status','depends_on','relations','supersedes','expected_revision','reason','state','probe'}
         if set(data)-fields:
             raise MemoryError('Unknown fields: '+str(sorted(set(data)-fields)))
         for key in ('kind','title','summary','scope','body','author'):
@@ -793,12 +986,15 @@ class Memory:
                 if old['state'] not in {'current','needs_review'} or ('expected_revision' in data and data['expected_revision']!=old['version']):
                     raise MemoryError('Revision conflict')
                 validate_tombstone_reason(data.get('reason'))
-                if old['id'] in self.closure(deps):
-                    raise MemoryError('Revision cannot depend on its predecessor')
             elif 'expected_revision' in data or 'reason' in data:
                 raise MemoryError('Revision target does not exist')
+            deps=sorted(set(deps + self._probe_dependencies(data, old)))
+            if data.get('probe') and self._changed_sources(self.closure(deps)):
+                raise MemoryError('Probe sources changed. Refresh and verify the current evidence before recording.')
+            if old and old['id'] in self.closure(deps):
+                raise MemoryError('Revision cannot depend on its predecessor')
             if strict_hygiene:
-                validate_record_hygiene(data)
+                validate_record_hygiene({**data, 'depends_on': deps})
             for dep in deps:
                 if self.record(dep)['state'] not in {'current','historical'}:
                     raise MemoryError('Dependency is not current: '+str(dep))
@@ -810,6 +1006,8 @@ class Memory:
                 VALUES(?,?,?,'',?,?,?,?,?,'current',?,?,'database',?,?,?,?,?,?,?,?,?)''',
                 (data['kind'],data['title'],data['summary'],data['scope'],data.get('claim_status'),data['body'],timestamp,timestamp,old['id'] if old else None,data.get('reason'),key,version,data['author'],data.get('topic',''),data.get('round',''),data.get('origin',''),data.get('external_key'),json.dumps(aliases,ensure_ascii=False),canonical))
             rid=cursor.lastrowid
+            if data.get('probe') is not None:
+                self.db.execute('UPDATE records SET probe_json=? WHERE id=?', (json.dumps(data['probe'], ensure_ascii=False), rid))
             if data.get('state')=='historical':
                 self.db.execute("UPDATE records SET state='historical' WHERE id=?",(rid,))
             if not key:
@@ -876,6 +1074,18 @@ class Memory:
         role_block=compile_role_stance_block(role,stance)
         jit_card=compile_jit_recency_card(profile,recipient_profile,role,stance)
         recovery_card=(compile_collaboration_recovery_card(self.project) if profile=='resume' and recipient_profile!='pro_macro' else '')
+        focus = self.focus() if profile == 'resume' and recipient_profile == 'default' and role in (None, 'researcher') else None
+        focus_line = ''
+        if focus:
+            active = focus['current']
+            if active:
+                head = f"Q#{active['id']} [{active['state']}] {active['question']} | {active['owner']} → {active['next']}"
+            else:
+                latest = max(focus['decided'], key=lambda item: item['decision_id'])
+                head = f"Decision #{latest['decision_id']} [{latest['scope']}] → {latest['next']}"
+            # Keep recovery information bounded. The full contract is available via focus or read.
+            info = head + ' | Hold ' + str(focus['hold']) + ' | Stop ' + str(focus['stop'])
+            focus_line = '[Research focus] ' + (info if len(info) <= 600 else info[:570] + '… Read focus for all steps.')
         candidates=self._candidates(profile,allow,target)
         ranked=self.query(query,limit=100,profile=profile,allow=allow,target=target)['results']
         mandatory=list(dict.fromkeys(([target] if target else [])+list(required)))
@@ -932,6 +1142,8 @@ class Memory:
         def render(ids):
             parts=[prefix]+[render_item(i,rid) for i,rid in enumerate(ids,1)]
             parts.append('\nNot shown: '+str(len(candidates)-len(ids))+' admitted records.\n')
+            if focus_line:
+                parts.append(focus_line)
             if recovery_card:
                 parts.append('=== Collaboration Recovery ===\n'+recovery_card+'\n')
             if jit_card:
@@ -939,6 +1151,8 @@ class Memory:
             return '\n'.join(parts)
         anchor_prefix='\n'.join([prefix]+[render_item(i,rid) for i,rid in enumerate(anchors,1)])
         selected=mandatory[:]
+        if focus_line and len(render(selected)) > max_chars:
+            focus_line = ''
         if len(render(selected))>max_chars:raise MemoryError('Full controls and mandatory records exceed max_chars')
         filtered_clutter_ids=[]
         fill_order=[r['id'] for r in ranked]
@@ -969,7 +1183,7 @@ class Memory:
                 if rid not in selected and rid not in filtered_clutter_ids and pro_macro_clutter_reason(self.record(rid)):
                     filtered_clutter_ids.append(rid)
         final_text=render(selected)
-        return {'text':final_text,'manifest':{'audience':'research lead only','recipient_profile':recipient_profile,'role':role,'stance':stance,'jit_card':jit_card,'anchor_ids':anchors,'anchor_prefix_chars':len(anchor_prefix),'selected_ids':selected,'omitted_ids':[r for r in candidates if r not in selected],'filtered_clutter_ids':filtered_clutter_ids,'max_chars':max_chars,'packet_chars':len(final_text)}}
+        return {'text':final_text,'manifest':{'focus_included':bool(focus_line),'audience':'research lead only','recipient_profile':recipient_profile,'role':role,'stance':stance,'jit_card':jit_card,'anchor_ids':anchors,'anchor_prefix_chars':len(anchor_prefix),'selected_ids':selected,'omitted_ids':[r for r in candidates if r not in selected],'filtered_clutter_ids':filtered_clutter_ids,'max_chars':max_chars,'packet_chars':len(final_text)}}
 
     def export_data(self, format='jsonl', ids=None, output=None):
         with self.db:
@@ -994,12 +1208,18 @@ class Memory:
 
 def dispatch(operation, project, payload):
     if not isinstance(payload,dict):raise MemoryError('Payload must be an object')
-    memory=Memory(project,payload.get('controls') if operation=='init' else None)
+    memory=Memory(project,payload.get('controls') if operation=='init' else None, read_only=operation=='focus')
     try:
         if operation=='init':return {'database':'.research-memory/memory.sqlite3','controls':memory.controls}
         if operation=='record':
             row=memory.save(payload)
-            return {k:row[k] for k in ('id','object_key','version','state')}
+            result = {k:row[k] for k in ('id','object_key','version','state')}
+            if payload.get('probe'):
+                qid = payload['probe'].get('question', row['id'])
+                if memory.record(qid)['state'] in ('current','needs_review'):
+                    result['focus'] = memory.focus(qid)
+            return result
+        if operation=='focus':return memory.focus(**payload) or {'current':None,'other_pending':[],'hold':[],'stop':[],'decided':[]}
         if operation=='search':return memory.query(**payload)
         if operation=='context':return memory.database_context(**payload)
         if operation=='read':
@@ -1087,6 +1307,8 @@ def main(argv=None):
             command.add_argument("--fill-recent", action="store_true",
                                  help="After query matches, fill the remaining budget with unmatched current records, newest first")
             command.add_argument("--output", required=True, help="New packet path; a .manifest.json companion is also created")
+    focus = commands.add_parser("focus", help="Show the Lead's next discriminating check and affected work")
+    focus.add_argument("--id", type=int, help="Inspect one probe question")
     api = commands.add_parser("api")
     api.add_argument("operation")
     args = parser.parse_args(argv)
@@ -1095,9 +1317,11 @@ def main(argv=None):
         if args.command == "api":
             print(json.dumps(dispatch(args.operation, args.project, json.load(sys.stdin)), ensure_ascii=False))
             return 0
-        memory = Memory(args.project, args.control if args.command == "init" else None)
+        memory = Memory(args.project, args.control if args.command == "init" else None, read_only=args.command == "focus")
         if args.command == "init":
             result = {"controls": memory.controls, "database": ".research-memory/memory.sqlite3"}
+        elif args.command == "focus":
+            result = memory.focus(args.id) or {'current':None,'other_pending':[],'hold':[],'stop':[],'decided':[]}
         elif args.command == "remember":
             result = {"id": memory.remember(json.loads(memory.read_source(args.file)), strict_hygiene=args.strict_hygiene)}
         elif args.command in {"read", "get"}:

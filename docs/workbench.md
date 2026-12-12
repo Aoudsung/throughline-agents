@@ -1,6 +1,8 @@
 # Collaboration workbench
 
-The workbench shows the research question, recorded collaboration, task state, original messages, and evidence in one local browser application. It also provides explicit task creation, dispatch, messaging, and pause/resume controls. The interface is in English and works without a frontend build or an external asset service.
+Use **中 / EN** in the top bar to switch between English and Simplified Chinese. The workbench remembers your selection in this browser when local storage is available. You can switch while viewing the task board or reading the project overview. Original research files, messages and evidence keep their own wording.
+
+右上角的 **中 / EN** 可以切换工作台的显示语言。初次使用可从 [中文入门](../README.zh-CN.md) 开始。手机上的导航栏在页面底部。
 
 ## Try the demo
 
@@ -25,14 +27,21 @@ The terminal prints a private browser URL. Keep the foreground server running wh
 
 The server listens on loopback only. The browser URL grants access to that server instance; do not share it or include it in public reports. Opening the application reads the selected project's existing records and databases. It does not create a missing bridge database, start an agent, mark messages as read, or refresh stored memory validity. Explicit actions can create or change bridge state.
 
-## Read the workspace
+## Find your next step
 
-- **Overview (Attention-First):** answers three immediate questions at the top of the workspace: (1) *Needs human attention* (`Quiet by default` when clear; actionable cards for `humanAction` questions, permission deltas, 3-failure delivery circuit breakers, L2 stall notices, `observe`-mode `would_dispatch` proposals, and preserved `Default updated` template notices), (2) *System health & slot load* (`HealthBoard` component badges, durable `Effects` queue depth, and `+1` human-priority slot availability), and (3) the verbatim research question, source availability, and recent scientific progress.
-- **Router mode control (`Off | Observe | Auto`):** switch the deterministic Research Router mode directly from the top bar. `Observe` records shadow `would_dispatch` proposals without spending external model quota until explicitly approved (**Approve dispatch**).
-- **Collaboration map:** participants and recorded message relationships. Select a participant or task to inspect its actual work and handoffs.
-- **Tasks:** filter and inspect tasks through a board or list. Open the brief, messages, artifacts, validation records, isolation profile (`shared`, `blind_analysis`, `blind_review`), and continuation details.
-- **Evidence:** inspect research-memory records, recorded claim states, source locations, and explicit dependencies. Bridge artifacts and research claims remain distinct.
-- **Activity:** follow recorded messages, artifacts, and validation events, then open their original contents.
+| Question | Where to look |
+|---|---|
+| What are we investigating? | **Overview → Project details** opens the project documents. The header shows a short excerpt. Open the original before acting on a shortened statement. |
+| Is someone waiting for me? | Open **Needs your input**. Review the task before replying, approving a suggestion or retrying a message. Viewing the request changes nothing. |
+| Who owns a task? | Select a status under **Task progress**. **Tasks** can show the matching records as a list or a board. Open a row to see the brief, replies, scope and checks. |
+| Where did a conclusion come from? | Open **Findings**. Select a card for its sources and later revisions, or choose **Lineage** to trace direct dependencies. |
+| What did two people discuss? | In **Team**, select a connection. **Updates** shows the latest messages, changes and checks across the project. |
+
+[Task list](images/workbench-tasks.png) · [Findings](images/workbench-evidence.png) · [Mobile overview](images/workbench-mobile.png)
+
+If nothing has been recorded yet, choose one of the editable sample requests. You can discard it, change the wording or save it. **Getting started** explains how to choose the right collaboration mode. On a phone, the guide is also available in **Settings**.
+
+Project details include the available sources. Expand **Technical status** for service health and worker capacity. **Settings** contains message forwarding, pause and access controls. **Preview** holds forwarding suggestions for your review. **Automatic** permits authorized forwarding. This setting is independent of reasoning effort.
 
 Lists and source text load in bounded pages. Filters and source views expose the available records without treating omitted content as absent. Missing, unreadable, or unsupported sources stay visible; an unknown count is not displayed as zero. Project documents are shown in their original wording rather than converted into invented scientific conclusions.
 
@@ -40,7 +49,12 @@ The source viewer can load complete task briefs, results, errors, messages, and 
 
 ## Create, dispatch, and reply
 
-Creating a task records its goal, assignee, model/session requirements, and scope. It does not start a provider. Inspect the returned preflight and use the separate dispatch action when you want execution. Select an explicit model; the workbench does not choose a costly default or silently switch models. A low effort default is available for small jobs. Provider authentication remains with each CLI.
+Start with **New task**. Write the result you want and which files may be used. The default file scope is read-only. Expand **File access and advanced settings** to narrow the inputs or grant specific write paths.
+
+- **One person** records a task for the selected participant. Supply a model before dispatch. Open the saved task and confirm dispatch separately. For automatic effort selection see [assignment routing](mcp-setup.md#assignment-routing).
+- **Help me choose**, **Boost**, **Swarm** and **Teamwork** record a request for the project lead. When no lead is attached, open the task and expand the connection instructions. Keep the private claim key inside the authorized lead conversation.
+
+Saving a task does not start a provider. The workbench shows the result of checking the requested scope. In the demo, dispatch is simulated.
 
 If an existing task has no model binding, use **Create task with a model** to prepare a separate task from its complete brief and recorded scope. Review it and provide the model before saving; the original task's binding is not changed.
 
@@ -50,7 +64,7 @@ Send or reply to a message from the task inspector. A saved message has a receip
 
 ## Pause and resume new work
 
-**Pause new work** blocks new provider execution admission and automatic follow-up across processes sharing this bridge database. Calls already admitted may finish and return their results. Pausing does not cancel them or change tasks to failed/completed.
+**Settings → Pause new work** blocks new provider execution admission and automatic follow-up across processes sharing this bridge database. Calls already admitted may finish and return their results. Pausing does not cancel them or change tasks to failed/completed.
 
 You can still inspect records, create tasks, save messages, and receive results during a pause. Pending automatic follow-up is retained. **Resume** permits it to continue using the existing route and session bindings; it does not enable routes that were independently disabled. The application explains this effect before resuming.
 

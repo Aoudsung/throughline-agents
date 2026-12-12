@@ -134,12 +134,34 @@ test('creation reuses bridge preflight without dispatch; messages return actual 
   assert.equal((await request(app,`/api/tasks/${taskId}/dispatch`,{method:'POST',body:{}})).status,409);
   await new Promise(resolve=>setImmediate(resolve));
   const dispatchCall=calls.find(c=>c.tool==='codex_exec');
+  assert.equal(dispatchCall.args.effort,'low');
   assert.equal(dispatchCall.args.completeTaskOnExit,false); assert.equal(dispatchCall.args.cwd,project); assert.equal(dispatchCall.args.model,'synthetic-model'); assert.equal(dispatchCall.args.configOverrides,undefined);
   assert.equal((await request(app,'/api/control',{method:'POST',body:{paused:true}})).status,200);
   unblock();
   await new Promise(resolve=>setImmediate(resolve));
   const ended=await request(app,`/api/operations/${started.body.id}`);
   assert.equal(ended.body.state,'succeeded'); assert.equal(ended.body.result.queuedInBridge,true);
+});
+
+test('workbench leaves effort unset when automatic and separates selection from runtime evidence', async t => {
+  const project=workspace(t), calls=[];
+  const decision={model:'synthetic-model',effort:'high',source:'luna_judge'};
+  const app=await appFor(t,{project,toolClient:async options=>{
+    if(options.tool==='bridge_create_task')return callBridgeTool(options);
+    calls.push(options);
+    return {ok:true,effortRouting:decision,actualEffort:'medium',effortEvidence:'thread_settings'};
+  }});
+  const created=await request(app,'/api/tasks',{method:'POST',body:{title:'Automatic',prompt:'Fixture',
+    assignedTo:'codex',requiredModel:decision.model}});
+  const start=await request(app,`/api/tasks/${created.body.task.id}/dispatch`,{method:'POST',body:{timeoutSeconds:1}});
+  assert.equal(start.status,202);
+  await new Promise(resolve=>setImmediate(resolve));
+  const done=await request(app,`/api/operations/${start.body.id}`);
+  assert.equal(calls.length,1);
+  assert.equal(Object.hasOwn(calls[0].args,'effort'),false);
+  assert.deepEqual(done.body.result.effortRouting,decision);
+  assert.equal(done.body.result.actualEffort,'medium');
+  assert.equal(done.body.result.effortEvidence,'thread_settings');
 });
 
 test('pause persists across instances, preserves pending and routes, and lets admitted work finish',async t=>{
@@ -243,9 +265,53 @@ test('demo actions stay in memory and never invoke providers or create a bridge'
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal((await request(app,`/api/operations/${operation.body.id}`)).body.result.simulated,true);
   assert.equal((await request(app,'/api/snapshot')).body.mode,'demo');
+  for (const mode of ['auto','boost','swarm','teamwork']) {
+    const response = await request(app, '/api/tasks', {method:'POST',
+      body:{title:'Synthetic exercise',prompt:'Compare two samples',collaborationMode:mode}});
+    assert.equal(response.status,201);
+    const detail = await request(app, '/api/tasks/'+response.body.task.id);
+    assert.equal(detail.status,200);
+    assert.equal(detail.body.collaboration.mode,mode);
+    assert.equal(detail.body.collaboration.leadBound,false);
+    assert.equal(detail.body.collaboration.claimKey,undefined);
+  }
   assert.deepEqual(fileState(project),before);
 });
 
+test('the bilingual overview separates demo explanations from original records and untrusted text',async t=>{
+  const app = await appFor(t,{project:workspace(t),demo:true});
+  const [page,language,program,art] = await Promise.all(
+    ['/','/language.js','/app.js','/estuary.svg'].map(async resource=>{
+      const response=await fetch(app.origin+resource);
+      assert.equal(response.status,200);
+      return response.text();
+    }));
+  assert.match(page,/id="language-toggle"/);
+  assert.doesNotMatch(art,/<script|<foreignObject|href="https?:/i);
+  const snapshot=(await request(app,'/api/snapshot')).body;
+  const original=snapshot.project.question;
+  for(const lang of ['zh','en']){
+    const ctx=vm.createContext({snapshot:structuredClone(snapshot),URLSearchParams,
+      location:{origin:app.origin,pathname:'/',hash:'',search:'?lang='+lang},navigator:{language:'en-US'}});
+    vm.runInContext(language,ctx);
+    vm.runInContext(program.split("document.addEventListener('click',async event=>{")[0],ctx);
+    const render=expr=>vm.runInContext(expr,ctx);
+    render("state.snapshot = localizedResponse('/api/snapshot', snapshot)");
+    assert.match(render('projectStory(snapshot)'),lang==='zh'?/传感器/:/sensors/);
+    assert.match(render('progressMarkup(snapshot)'),lang==='zh'?/任务进度/:/Task progress/);
+    assert.match(render('inboxMarkup(snapshot)'),lang==='zh'?/等你确认/:/Needs your input/);
+    assert.match(render('collaborationFields()'),/Boost.*Swarm.*Teamwork/s);
+    assert.equal(render("localizedResponse('/api/source',{text:'Source'}).text"),'Source');
+    ctx.live={...snapshot,mode:'live',project:{...snapshot.project,question:original}};
+    assert.equal(render("localizedResponse('/api/snapshot',live).project.question"),original);
+    render("live.project.question='<img src=x>';live.attention=[{title:'<script>bad</script>'}];state.snapshot=live");
+    assert.doesNotMatch(render("projectStory(live)+inboxMarkup(live)"),/<(?:script|img)\b/);
+    assert.match(render("inboxMarkup(live)"),/&lt;script&gt;/);
+    render("live.sources.bridge.status='error';live.attention=[]");
+    assert.doesNotMatch(render('inboxMarkup(live)'),/caught up|没有需要你处理/);
+    assert.match(render('inboxMarkup(live)'),/data-action="project"/);
+  }
+});
 
 test('source ranges use Unicode code points across SQLite, documents, and demo',t=>{
   const project=workspace(t),db=bridge(project,t);
@@ -401,6 +467,9 @@ test('frontend visualizations render safely across demo, multi-agent, parallel D
   const browserFunctions=js.split("document.addEventListener('click',async event=>{")[0];
   const ctx=vm.createContext({location:{origin:app.origin,pathname:'/',hash:''},sessionStorage:{getItem:()=>''},demoSnap,demoTask103});
   vm.runInContext(browserFunctions,ctx);
+  assert.equal(vm.runInContext("assignmentEffort({}).name",ctx),"Auto (Luna Router)");
+  assert.equal(vm.runInContext("assignmentEffort({selectedEffort:'high'}).name",ctx),"Use assignment settings");
+  assert.match(vm.runInContext("assignmentEffort({selectedEffort:'high'}).hint",ctx),/high/i);
 
   // 1. Collaboration graph & exchange matrix on demo dataset (3 agents, bidirectional curves, radial open-task rings)
   const demoGraph=vm.runInContext('state.snapshot = demoSnap; graph(false)',ctx);
@@ -850,4 +919,28 @@ test('frontend visualizations render safely across demo, multi-agent, parallel D
   assert.equal(dagNodes[0].getAttribute('aria-pressed'),'false');
   assert.equal(dagSvg.classList.contains('has-focus'),false);
   assert.equal(dagReadout.textContent,'Default DAG readout');
+});
+
+test('open workflow questions stay addressable individually on the overview and through real MCP', async t => {
+  const project = workspace(t), db = bridge(project,t);
+  const job = task(db,project,{protocolVersion:2, assignedTo:'codex'});
+  for (const id of ['split','budget']) db.submitTaskReceipt({
+    actorAgent:'codex', taskId:job.id, contractVersion:1, ownerEpoch:1, receiptId:'ask-'+id, attemptId:'check',
+    outcome:'waiting_user', summary:'Choose '+id, decision:{id, question:'Which '+id+'?'},
+  });
+  const app=await appFor(t,{project});
+  const cards=async()=> (await request(app,'/api/snapshot')).body.attention.filter(c=>c.taskId===job.id);
+  const initial=await cards();
+  assert.deepEqual(initial.map(c=>c.decisionId).sort(),['budget','split']);
+  assert.ok(initial.every(c=>c.actions.includes('answer_decision')));
+  const answer=decisionId=>request(app,'/api/messages',{method:'POST',body:{
+    taskId:job.id, decisionId, eventId:'resolve-'+decisionId, content:'Use approved '+decisionId,
+  }});
+  const response=await answer('budget');
+  assert.equal(response.status,201,JSON.stringify(response.body));
+  assert.deepEqual((await cards()).map(c=>c.decisionId),['split']);
+  assert.equal((await answer('budget')).status,201);
+  assert.equal((await answer('split')).status,201);
+  assert.deepEqual(await cards(),[]);
+  assert.equal(db.getTaskById(job.id).metadata.workflow.status,'ready');
 });

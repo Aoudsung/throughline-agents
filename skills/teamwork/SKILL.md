@@ -1,20 +1,28 @@
 ---
 name: teamwork
-description: Run a user-approved project through dependent milestones, scoped owners, independent checks, repair, and final audit. Use when the user invokes Teamwork or a multi-stage deliverable needs acceptance tied to upstream versions.
+description: Carry a user-authorized goal through dependent milestones, changing evidence, handoffs and independent final acceptance. Use for explicit Teamwork requests or projects that require sustained ownership across stages.
 license: MIT
 metadata:
-  version: "1.5.0"
+  version: "1.7.0"
 ---
 
 # Teamwork
 
-The Lead acts as Sentinel. Preserve the user's authorized objective verbatim, record relevant constraints and resources, and specify how to observe success. Treat the user's existing statement and authorization as approval for the scope they actually established. Resolve only material gaps or changes with the user. The Lead owns final acceptance and the plan author owns milestone orchestration within that scope.
+Own the outcome until the approved scope is delivered or a concrete boundary is reached. Keep the user out of routine scheduling, retries and handoffs. Give progress updates when a usable result, decision or blocker changes.
 
-1. From a session-bound Lead bridge, call `bridge_collaborate` with `action: "open"`, `mode: "teamwork"`, an `eventId`, the verbatim request as `objective`, and the authorized scope. Select the appropriate [execution path](references/execution-paths.md). Use the returned `taskId` to save the Lead-authored `specification` with `action: "plan"` and an `eventId`. Write milestones, dependencies, deliverables, acceptance and write scopes from the task and evidence. Record approval with `action: "approve"` and `approval` including `type` (`existing_authorization` or `confirmed`), `sourceRefs`, `successCriteria`, and any `constraints` and `attachmentRefs`. For an already authorized request, its source is `task:<root-task-id>:original-request`.
-2. Route assignments with `bridge_dispatch` (or legacy `bridge_plan_dispatch`) and create protocol 2 child tasks under the project policy. Have each real worker session claim via `bridge_deliver(action: "claim")` or `bridge_claim_task` with its child `taskId` and the root as `collaborationTaskId`. Start with the root `taskId`, an `eventId`, and `bindings` mapping each bound member ID to its child `{taskId}`. Use `action: "bind"` to bring on deferred members as their work becomes ready. Define interfaces, checks, and authorized inputs in each brief. Use an architecture check before expensive or cross-cutting implementation when interface assumptions could invalidate downstream work.
-3. Accept a milestone on its current version and evidence. Send actionable discrepancies to the owner with the failed criterion, artifact version and evidence. Reopen affected dependents when a material upstream result changes. When a Lead successor takes over, transfer ownership explicitly and provide pointers to approved scope, current versions, open decisions, failed approaches, and the next actionable dependency.
-4. Final audit independently checks each user requirement against the latest milestone versions and project outcome. Reproduce high-impact checks using the relevant execution path. Accept the supported result or record a partial delivery and the outstanding criteria when authority or resources are exhausted.
+## Decide what releases the next stage
 
-When `bridge_collaborate` returns `resume_bound_workers`, the Lead follows up with those exact existing worker sessions through the native host, using the current step versions. This applies to every nested Boost repair cycle. See the [work-run handoff protocol](../codex-research-orchestrator/references/work-modes.md).
+Preserve the original request. From the repository and evidence identify the acceptance condition for each user requirement. Plan backward from the final deliverable. A milestone should retire an uncertainty, deliver something usable or release dependent work. Keep the smallest path to a verifiable result. Mark which independent work can continue if a prerequisite fails.
 
-Use `$teamwork`, “use Teamwork”, or a message starting with `/teamwork` or the client chip `[/teamwork](slashCommand;teamwork)` to request this mode. If the same request asks for Boost across subagents, keep Teamwork as the outer workflow and follow the per-assignment Boost protocol in the execution paths. Resume an existing run with `bridge_collaborate(action: "resume", taskId: ...)` after a wakeup or restatement. Read the next actionable step and hand off by member. The live tool schemas define the action arguments. Keep the work board as the operational record and the project's research ledger as authority for scientific claims.
+Choose the [execution path](references/execution-paths.md). For empirical decisions use `route: "research"` and [the evidence protocol](../codex-research-orchestrator/references/research-focus.md). Establish what would stop an expensive run before committing resources. For a paper or proof, identify the claim whose failure would invalidate downstream sections. For engineering, exercise the real user path before expanding scope.
+
+Honor explicit team size and combinations. Use Swarm inside a milestone for independent products and Boost where a specific deliverable needs an alternative or a fresh falsification attempt. Distinguish planned roles from actual active sessions. The same check can serve as the milestone review when it tests that exact version.
+
+## Keep the project moving
+
+1. The Lead checks dependencies, ownership and permissions. Use the user's existing authorization for what it covers. Tie approval to the current plan. If a revision changes the plan, record fresh approval under the same authority when it still covers the work. Ask only about a material change in scope, resources or user intent.
+2. Start the first actionable milestone. At each return, inspect the actual evidence, surface blockers, release ready work and assign the next owner in that turn. An unavailable input holds only the work that needs it. Preserve independent deliverables. Avoid idle polling.
+3. When evidence changes, return the specific failure to the owner. Reject late versions for current decisions. After a restart, resume the existing run and verify current versions before assigning anything. On a Lead transfer, give a qualified independent successor the scope, current evidence, outstanding decisions, failed approaches and next action. Confirm it can perform final acceptance.
+4. The independent audit reconstructs the result from current deliverables and checks each requirement. The Lead spot-checks the highest-impact claim. Return the working result, evidence and remaining limitations. If scope or budget runs out, close as partial and identify precisely what is usable and what would finish the work.
+
+Use [the shared handoff protocol](../codex-research-orchestrator/references/work-modes.md) for the session-bound Bridge. Plan `mode: "teamwork"`, explicit `milestones`, `requirements` and `requireChecks: true`. The Lead handles `approve`, `start`, `resume`, repairs and acceptance. Keep scientific decisions in research memory and execution history on the board.

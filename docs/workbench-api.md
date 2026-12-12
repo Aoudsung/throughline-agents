@@ -1,6 +1,6 @@
 # Collaboration workbench contract
 
-The workbench serves one explicitly selected project on loopback. Its English interface combines project records, research memory, and the optional bridge. It reads original state without creating a database or starting a provider. A demo workspace is explicitly labelled and uses in-memory fictional data; its actions never contact providers.
+The workbench serves one explicitly selected project on loopback. Its Chinese and English interface combines project records, research memory, and the optional bridge. It reads original state without creating a database or starting a provider. A demo workspace is explicitly labelled and uses in-memory fictional data; its actions never contact providers.
 
 ## Launch and access
 

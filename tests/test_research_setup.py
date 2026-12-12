@@ -313,6 +313,24 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(repeated["changed"], [])
         self.assertEqual(before, self.snapshot())
 
+    def test_installed_focus_reads_without_rewriting_project_or_snapshot(self):
+        self.initialize()
+        scripts = self.project / setup.SKILL_PATH / "scripts"
+        question = dict(kind="question", title="Which budget?", scope="split A", summary="Choose next run",
+                        body="Compare token counts", author="lead", probe={
+                            "a": {"prediction": "Unequal", "action": "Rematch"},
+                            "b": {"prediction": "Equal", "action": "Compare accuracy"}, "blocks": ["pilot"]})
+        subprocess.run([sys.executable, str(scripts / "research_memory.py"), "--project", str(self.project),
+                        "api", "record"], input=json.dumps(question), text=True, capture_output=True, check=True)
+        before = self.snapshot()
+        view = self.run_cli("focus")
+        self.assertEqual(view["current"]["next"], question["body"])
+        self.assertEqual(view["hold"][0]["steps"], ["pilot"])
+        out = subprocess.check_output([sys.executable, str(scripts / "research_setup.py"), "focus"],
+                                      cwd=self.project, text=True)
+        self.assertIn("Compare token counts", out)
+        self.assertEqual(before, self.snapshot())
+
     def test_partial_init_and_existing_known_project_preserve_records(self):
         (self.project / "charter.md").write_text("Original charter")
         before = self.snapshot()
@@ -722,6 +740,23 @@ class SetupTests(unittest.TestCase):
         ag_json = json.loads((self.project / ".research-orchestrator/mcp/antigravity.json").read_text())["mcpServers"]
         self.assertEqual(ag_json["cro_codex"]["env"]["BRIDGE_TOOL_PROFILE"], "worker")
 
+    def test_codex_provider_keeps_the_launcher_across_package_rotation(self):
+        old = self.executable("retired", "exit 97\\n")
+        new = self.executable("current", "exit 97\\n")
+        link = self.bin / "codex"
+        link.symlink_to(old)
+        providers = {"codex":{"executable":str(link)}}
+        runtime = self.bundle / "runtimes/agent-bridge"
+        entries = [setup.unified_entries_for(self.project,"codex",runtime,str(self.node),providers),
+                   setup.entries_for(self.project,"antigravity",["codex"],runtime,str(self.node),providers)]
+        link.unlink()
+        link.symlink_to(new)
+        old.unlink()
+        for result in entries:
+            value = next(iter(result.values()))["env"]["CODEX_BIN"]
+            self.assertEqual(value, str(link))
+            self.assertEqual(Path(value).resolve(), new)
+
     def test_connect_unified_generates_single_compact_agent_bridge_and_doctor_passes(self):
         self.initialize()
         out = self.run_cli("connect", "--client", "codex", "--unified", "--apply", "--node", str(self.node))
@@ -736,6 +771,22 @@ class SetupTests(unittest.TestCase):
         doc = self.run_cli("doctor", "--client", "codex", "--node", str(self.node))
         self.assertTrue(doc["checks"]["configuration"]["selection_generated"])
         self.assertTrue(doc["checks"]["configuration"]["selection_applied"])
+
+    @unittest.skipUnless(shutil.which("node"), "requires the MCP runtime")
+    def test_preview_before_first_collaboration_leaves_the_workspace_untouched(self):
+        self.initialize()
+        script = self.project / setup.SKILL_PATH / "scripts/research_setup.py"
+        before = self.snapshot()
+        env = {**os.environ, "CODEX_THREAD_ID": "fixture-lead", "BRIDGE_TOOL_PROFILE": "lead"}
+        cmd = [sys.executable, str(script), "collaborate", "--project", str(self.project), "--"]
+        preview = ["plan", "--json", json.dumps({"objective": "/boost Improve the report"})]
+        data = json.loads(subprocess.check_output(cmd+preview, env=env, text=True))
+        self.assertEqual((data["route"], data["state"]), ("improvement","ready"))
+        self.assertEqual(self.snapshot(), before)
+        denied = subprocess.run(cmd+["--worker"]+preview, env=env, capture_output=True, text=True)
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertIn("lead profile", denied.stderr)
+        self.assertEqual(self.snapshot(), before)
 
     @unittest.skipUnless(shutil.which("node"), "requires the MCP runtime")
     def test_installed_compact_lifecycle_and_task_status(self):

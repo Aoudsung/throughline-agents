@@ -45,6 +45,7 @@ export class DemoReader {
   task(id) {
     const raw = this.rawTask(id);
     const { prompt, result, error, workRun = null, collaboration = null, ...task } = raw;
+    if (task.metadata?.workflow && !task.workflow) task.workflow = task.metadata.workflow;
     Object.assign(task, { promptPreview: (prompt || raw.promptPreview || '').slice(0, PREVIEW), resultPreview: (result || raw.resultPreview || '').slice(0, PREVIEW) || null, errorPreview: (error || raw.errorPreview || '').slice(0, PREVIEW) || null,
       workMode: workRun?.workMode ?? null, requestedWorkMode: workRun?.requestedMode ?? raw.requestedWorkMode ?? null });
     const children = {}, limits = {};
@@ -94,6 +95,18 @@ export class DemoReader {
       }
     }
     return { ok: true, decision: normalizeDecision(dec), simulated: true };
+  }
+  answerTaskDecision(taskId, decisionId, answer) {
+    const task = this.rawTask(taskId);
+    const workflow = task.metadata?.workflow ?? task.workflow;
+    const decision = workflow?.decisions?.[decisionId];
+    if (decision?.status !== 'open') throw fail('DECISION_NOT_OPEN', 'Decision is not open', 409);
+    const answeredAt = new Date().toISOString();
+    Object.assign(decision, { status: 'answered', answer, answeredAt });
+    if (workflow.status === 'waiting_user' && !Object.values(workflow.decisions).some(item => item.status === 'open')) workflow.status = 'ready';
+    task.phase = task.phaseLabel = workflow.status;
+    task.updatedAt = answeredAt;
+    return { receipt: { accepted: true, decision, status: workflow.status }, decisionId, simulated: true };
   }
   resolveTaskAttention(taskId) {
     const task = this.data.tasks.find(t => t.id === taskId);

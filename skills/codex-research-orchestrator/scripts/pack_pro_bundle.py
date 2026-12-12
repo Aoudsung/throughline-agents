@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a secret-scrubbed ZIP grounding bundle for ChatGPT Web Pro (`pro_macro`)."""
+"""Create a local, path-filtered review ZIP. Inspect the selected contents before sharing."""
 
 import argparse
 import fnmatch
@@ -19,15 +19,31 @@ BLOCKED_SECRET_PATTERNS = (
     "*.pem",
     "*.key",
     "*.p12",
+    "*.pfx",
+    ".netrc",
+    ".npmrc",
+    ".mcp.json",
+    "mcp_config.json",
+    "auth.json",
+    "collaborators.json",
+    "targets.json",
+    "pi-session-*.html",
     "id_rsa*",
     "id_ed25519*",
-    "ssh_document.md",
+    "ssh_document*",
     "*ssh_config*",
 )
 
 BLOCKED_DIRS = {
     ".git",
     ".pi",
+    ".codex",
+    ".claude",
+    ".ssh",
+    ".aws",
+    ".release-backups",
+    ".config",
+    ".local",
     ".agent-bridge",
     ".research-memory",
     ".research-orchestrator",
@@ -37,7 +53,10 @@ BLOCKED_DIRS = {
     "venv",
 }
 
-BLOCKED_SUFFIXES = (".pyc", ".pt", ".ckpt", ".safetensors")
+BLOCKED_SUFFIXES = (
+    ".pyc", ".pt", ".ckpt", ".safetensors", ".db", ".db-shm", ".db-wal", ".db-journal",
+    ".zip", ".skill", ".tar", ".tar.gz", ".tgz", ".bak", ".log", ".jsonl", ".ndjson",
+)
 DEFAULT_MAX_FILE_BYTES = 5 * 1024 * 1024
 
 
@@ -54,9 +73,9 @@ def _blocked_reason(rel_path: Path, size: int, max_file_bytes: int) -> str | Non
     if _is_secret_name(rel_path):
         return "blocked_secret"
     for part in rel_path.parts[:-1]:
-        if part in BLOCKED_DIRS:
+        if part.lower() in BLOCKED_DIRS:
             return "blocked_dir"
-    if rel_path.name in BLOCKED_DIRS:
+    if rel_path.name.lower() in BLOCKED_DIRS:
         return "blocked_dir"
     low_name = rel_path.name.lower()
     if any(low_name.endswith(sfx) for sfx in BLOCKED_SUFFIXES) or ".sqlite" in low_name:
@@ -80,19 +99,8 @@ def _git_metadata(project: Path) -> dict:
         return {"branch": None, "commit_sha": None, "dirty_summary": "not a git repository"}
     branch_res = _run(["rev-parse", "--abbrev-ref", "HEAD"])
     status_res = _run(["status", "--porcelain"])
-    dirty_lines = []
-    for raw in status_res.stdout.splitlines():
-        if not raw.strip():
-            continue
-        rel_str = raw[3:].strip().split(" -> ")[-1].strip('"')
-        if _is_secret_name(Path(rel_str)):
-            continue
-        dirty_lines.append(raw[:2] + " " + rel_str)
-    dirty_summary = f"{len(dirty_lines)} dirty path(s)" if dirty_lines else "clean"
-    if dirty_lines:
-        dirty_summary += ": " + ", ".join(dirty_lines[:12])
-        if len(dirty_lines) > 12:
-            dirty_summary += f" (+{len(dirty_lines) - 12} more)"
+    # A path outside the selection can itself reveal a project or customer.
+    dirty_summary = "unknown" if status_res.returncode else ("modified" if status_res.stdout else "clean")
     return {
         "branch": branch_res.stdout.strip() or None,
         "commit_sha": head_res.stdout.strip() or None,
@@ -104,6 +112,8 @@ def _resolve_in_project(project: Path, raw_rel: str) -> Path:
     p = Path(raw_rel)
     if not raw_rel or p.is_absolute():
         raise ValueError(f"Path must be project-relative: {raw_rel}")
+    if ".." in p.parts or any((project / q).is_symlink() for q in (p, *p.parents)):
+        raise ValueError("Include paths must stay in the project and cannot follow links.")
     resolved = (project / p).resolve()
     if not resolved.is_relative_to(project):
         raise ValueError(f"Path escapes project root: {raw_rel}")
@@ -143,65 +153,58 @@ def build_pro_bundle(
         "exceeds_max_file_bytes": 0,
     }
 
+    def select(candidate: Path, explicit: bool = False):
+        rel = candidate.relative_to(project)
+        if any((project / part).is_symlink() for part in (rel, *rel.parents)):
+            if explicit:
+                raise ValueError("Cannot include a symbolic link.")
+            return
+        if candidate == output_resolved or not candidate.is_file():
+            return
+        reason = _blocked_reason(rel, candidate.stat().st_size, max_file_bytes)
+        if reason:
+            if explicit:
+                raise ValueError(f"Explicitly included file rejected ({reason}): {rel.as_posix()}")
+            skipped[reason] += 1
+            return
+        selected[rel.as_posix()] = candidate
+
     for pattern in includes:
         if any(ch in pattern for ch in "*?["):
-            if Path(pattern).is_absolute():
-                raise ValueError(f"Glob --include must be project-relative: {pattern}")
+            if Path(pattern).is_absolute() or ".." in Path(pattern).parts:
+                raise ValueError("Glob --include must stay in the project.")
             matches = sorted(project.glob(pattern))
             if not matches:
                 raise ValueError(f"Include glob matched no paths: {pattern}")
-            for match in matches:
-                resolved = match.resolve()
-                if not resolved.is_relative_to(project):
-                    raise ValueError(f"Include escapes project root: {pattern}")
-                candidates = (
-                    [resolved]
-                    if resolved.is_file()
-                    else sorted(p for p in resolved.rglob("*") if p.is_file())
-                )
-                for file_path in candidates:
-                    if file_path.resolve() == output_resolved:
-                        continue
-                    rel = file_path.relative_to(project)
-                    reason = _blocked_reason(rel, file_path.stat().st_size, max_file_bytes)
-                    if reason:
-                        skipped[reason] += 1
-                        continue
-                    selected[rel.as_posix()] = file_path
+            explicit = False
         else:
             target = _resolve_in_project(project, pattern)
             if not target.exists():
                 raise ValueError(f"Included path does not exist: {pattern}")
-            if target.is_file():
-                rel = target.relative_to(project)
-                reason = _blocked_reason(rel, target.stat().st_size, max_file_bytes)
-                if reason:
-                    raise ValueError(f"Explicitly included file rejected ({reason}): {rel.as_posix()}")
-                if target.resolve() != output_resolved:
-                    selected[rel.as_posix()] = target
-            elif target.is_dir():
-                for file_path in sorted(p for p in target.rglob("*") if p.is_file()):
-                    resolved = file_path.resolve()
-                    if not resolved.is_relative_to(project) or resolved == output_resolved:
-                        continue
-                    rel = resolved.relative_to(project)
-                    reason = _blocked_reason(rel, resolved.stat().st_size, max_file_bytes)
-                    if reason:
-                        skipped[reason] += 1
-                        continue
-                    selected[rel.as_posix()] = resolved
+            matches = [target]
+            explicit = True
+        for match in matches:
+            if match.is_symlink():
+                continue
+            if match.is_dir():
+                if any((project / part).is_symlink() for part in match.relative_to(project).parents):
+                    continue
+                for candidate in match.rglob("*"):
+                    if candidate.is_file():
+                        select(candidate)
+            else:
+                select(match, explicit)
 
     prompt_bytes = None
-    prompt_rel = None
     if prompt_file:
         resolved_prompt = _resolve_in_project(project, prompt_file)
         if not resolved_prompt.is_file():
             raise ValueError(f"--prompt-file does not exist: {prompt_file}")
         rel_prompt = resolved_prompt.relative_to(project)
-        if _is_secret_name(rel_prompt):
-            raise ValueError(f"--prompt-file matches blocked secret pattern: {rel_prompt.as_posix()}")
+        reason = _blocked_reason(rel_prompt, resolved_prompt.stat().st_size, max_file_bytes)
+        if reason:
+            raise ValueError(f"--prompt-file rejected ({reason})")
         prompt_bytes = resolved_prompt.read_bytes()
-        prompt_rel = rel_prompt.as_posix()
 
     git_meta = _git_metadata(project)
     manifest_rows = []
@@ -223,14 +226,13 @@ def build_pro_bundle(
         manifest_lines = [
             "# ChatGPT Web Pro Grounding Bundle Manifest",
             "",
-            f"- Git Branch: `{git_meta['branch'] or 'UNOBSERVED'}`",
             f"- Git Commit: `{git_meta['commit_sha'] or 'UNOBSERVED'}`",
             f"- Working Tree: {git_meta['dirty_summary']}",
             f"- Included Files: {len(manifest_rows)} ({total_bytes} bytes)",
             f"- Skipped Counts: {json.dumps(skipped, sort_keys=True)}",
         ]
-        if prompt_rel:
-            manifest_lines.append(f"- Included Prompt: `PRO_PROMPT.md` (from `{prompt_rel}`)")
+        if prompt_bytes is not None:
+            manifest_lines.append("- Included Prompt: `PRO_PROMPT.md`")
         if include_sha256:
             manifest_lines.extend(
                 [

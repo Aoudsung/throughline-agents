@@ -76,6 +76,8 @@ function visible(entry, context, channelFilter) {
 }
 
 function actionable(entry, context) {
+  if (entry.type === "step_blocked") return context.run.steps.some(step => step.stepId === entry.stepId &&
+    step.version === entry.stepVersion && step.status === "blocked" && step.blocker.receiptId === entry.receiptId);
   if (entry.type === "step_ready") return context.run.steps.some(step => step.stepId === entry.stepId &&
     step.version === entry.stepVersion && step.status === "ready");
   if (entry.type === "binding_needed") return context.run.steps.some(step => step.stepId === entry.stepId &&

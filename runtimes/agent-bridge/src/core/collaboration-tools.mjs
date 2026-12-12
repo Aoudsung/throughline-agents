@@ -1,6 +1,11 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  approvalProblems, approveCollaborationDraft, collaborationFingerprint as hash, collaborationRequirements,
+  prepareCollaborationDraft, recordedApproval, resolveCollaborationDraft,
+} from "../domain/collaboration-approval.mjs";
+import { collaborationNextAction } from "../domain/collaboration-next.mjs";
 import { collaborationSessionAttested, isCollaborationCommand, parseCollaborationIntent, prepareCollaboration } from "../domain/collaboration-playbook.mjs";
 import { changeWorkRun, isWorkRunLead, recordWorkBoardEntry, startWorkRun, submitWorkRunReceipt, validateCollaborationMemberScope, workRunOverview } from "../domain/work-run.mjs";
 import { collaborationWakeupDisabled, coordinator, coordinatorBinding, notifyWorkBoardPost, workRunStepWakeup } from "../domain/member-transport.mjs";
@@ -26,16 +31,6 @@ function session(task) {
   return task.bound_conversation_id || task.metadata?.workflow?.owner?.conversationId || task.session_id || null;
 }
 
-function canonical(value) {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
-  return value;
-}
-
-function hash(value) {
-  return crypto.createHash("sha256").update(JSON.stringify(canonical(value))).digest("hex");
-}
-
 function collaborationEventId(taskId, kind, logicalKey) {
   return JSON.stringify(["collaboration", taskId, kind, logicalKey]);
 }
@@ -48,8 +43,12 @@ function record(engine, task, kind, logicalKey, payload, result) {
   });
 }
 
+function latestEvent(engine, task, kind) {
+  return engine.repos.listTaskEvents({ taskId: task.id, kind, orderDesc: true, limit: 1 })[0] ?? null;
+}
+
 function latest(engine, task, kind) {
-  return engine.repos.listTaskEvents({ taskId: task.id, kind, orderDesc: true, limit: 1 })[0]?.result ?? null;
+  return latestEvent(engine, task, kind)?.result ?? null;
 }
 
 export function collaborationWakeupRoute(engine, task, { actorAgent, actorSessionId }) {
@@ -138,16 +137,36 @@ export function captureCollaborationIntake(engine, task, actor, { mode = "auto",
   return intake;
 }
 
+// Check the bound Lead before reading the root's non-public authorization.
+export function collaborationParent(engine, taskId, cwd, actor) {
+  const root = engine.repos.getTask(required(taskId, "collaborationTaskId"));
+  const intake = root && latest(engine, root, "collaboration_intake");
+  if (!intake || !actor.actorSessionId || !within(path.resolve(root.cwd), path.resolve(cwd))) {
+    throw new Error("A collaboration child requires its active parent in the same project");
+  }
+  if (root.metadata.workRun) {
+    if (!isWorkRunLead(root, root.metadata.workRun, actor)) throw new Error("A bound Lead is required");
+  } else {
+    const leadSessionId = latest(engine, root, "collaboration_lead_claim")?.leadSessionId || intake.leadSessionId;
+    if (!leadSessionId) throw new Error("Claim the collaboration before creating a child");
+    requireOriginLead(root, actor, { leadSessionId });
+  }
+  requireRunnable(engine, root);
+  return { root, permissions: intake.permissions ?? root.permissions };
+}
+
 export function claimCollaborationSession(engine, args, actor) {
   return engine.repos.atomic(() => {
     const task = engine.repos.getTask(required(args.taskId, "member taskId"));
     const root = engine.repos.getTask(required(args.collaborationTaskId, "collaborationTaskId"));
+    const intake = root?.metadata?.workflow && latest(engine, root, "collaboration_intake");
     const leadAgent = root?.metadata?.workRun?.leadAgent ?? root?.from_agent;
-    if (!root?.metadata?.workflow || !latest(engine, root, "collaboration_intake") ||
+    if (!intake ||
         !task?.metadata?.workflow || task.id === root.id || ![root.from_agent, leadAgent].includes(task.from_agent) ||
         !actor.actorSessionId || task.assigned_to !== actor.actorAgent || args.agent && args.agent !== actor.actorAgent ||
         args.conversationId && args.conversationId !== actor.actorSessionId ||
         session(task) && session(task) !== actor.actorSessionId ||
+        task.metadata?.collaborationParentId && task.metadata.collaborationParentId !== root.id ||
         task.metadata?.workRunBinding && task.metadata.workRunBinding.taskId !== root.id) {
       throw new Error("Collaboration session bootstrap requires the intended host session and an available scoped child task");
     }
@@ -161,6 +180,7 @@ export function claimCollaborationSession(engine, args, actor) {
     if (task.metadata?.workRunBinding || !within(path.resolve(root.cwd || "."), path.resolve(task.cwd || "."))) {
       throw new Error("Collaboration session bootstrap requires a task within the Lead's project");
     }
+    validateCollaborationMemberScope(root, task, null, intake.permissions ?? root.permissions);
     const claimed = engine.claimTask({
       taskId: task.id, agent: actor.actorAgent, conversationId: actor.actorSessionId, attestOnly: true,
       model: args.model || null, effort: args.effort || null,
@@ -255,12 +275,13 @@ function approvedBrief(task, intake, value) {
   };
 }
 
-function prepare(task, intake, specification, approval) {
-  const currentApproval = approval?.contractVersion === task.metadata.workflow.contract.version ? approval : null;
-  return prepareCollaboration({
-    objective: intake.originalPrompt, mode: intake.mode, specification, approval: currentApproval,
-    authorizedWriteRoots: intake.permissions?.writeRoots,
-  });
+function draftEvents(engine, task) {
+  return [latestEvent(engine, task, "collaboration_plan"), latestEvent(engine, task, "collaboration_approve")];
+}
+
+function prepareSavedCollaboration(engine, task, intake) {
+  const saved = resolveCollaborationDraft(intake, ...draftEvents(engine, task));
+  return prepareCollaborationDraft(task, saved.intake, saved.specification, saved.approval);
 }
 
 function within(root, candidate) {
@@ -325,51 +346,71 @@ function bindWorkPlan(engine, task, actor, intake, plan, bindings = {}) {
   });
   const { collaboration } = plan;
   const steps = plan.steps.map(step => ({ ...step, writeRoots: writeRoots(task, step.writeRoots) }));
-  const requirements = plan.requirements.map(item => ({ ...item }));
-  for (const [index, criterion] of task.metadata.workflow.contract.deliveryCriteria.entries()) {
-    const description = typeof criterion === "string" ? criterion : criterion?.description ?? JSON.stringify(criterion);
-    const requirementId = criterion?.requirementId || criterion?.id || `delivery-${index + 1}`;
-    const existing = requirements.find(item => item.requirementId === requirementId || item.description === description);
-    if (existing && existing.description !== description) throw new Error(`Requirement ${requirementId} conflicts with the task contract`);
-    if (!existing) requirements.push({ requirementId, description, stepIds: [collaboration.finalStepId] });
-  }
-  if (!requirements.length) requirements.push({ requirementId: "delivery", description: collaboration.objective, stepIds: [collaboration.finalStepId] });
+  const requirements = collaborationRequirements(task, plan);
   return { members, steps, collaboration, requirements };
 }
 
 function currentStep(step, run) {
   const byId = new Map(run.steps.map(item => [item.stepId, item]));
+  // A review is a gate, not a replacement for the work it reviewed. Follow
+  // only this step's released inputs, stopping at the actual deliverables.
+  const input = item => ({
+    stepId: item.stepId, stepVersion: item.version, status: item.status, receipt: item.receipt,
+  });
+  const direct = step.dependsOn.map(id => byId.get(id));
+  const visited = new Set(step.dependsOn);
+  const sourceInputs = [];
+  const retest = run.evidenceUnlocked ? run.steps
+    .filter(item => item.receipt && item.rejection?.stepId === step.stepId && item.kind !== "independent")
+    .map(item => ({ target: item.stepId, version: item.version, ...item.rejection })) : [];
+  const pending = [...direct];
+  while (run.evidenceUnlocked && pending.length) {
+    const item = pending.shift();
+    if (!item.receipt || item.kind === "independent") continue;
+    if (item.revision && ["challenge", "review", "synthesis"].includes(step.kind)) {
+      retest.push({ target: item.stepId, version: item.version, ...item.revision });
+    }
+    if (!["review", "challenge", "synthesis"].includes(item.kind)) continue;
+    for (const id of item.dependsOn) {
+      const upstream = byId.get(id);
+      if (visited.has(id) || !upstream.receipt || upstream.kind === "independent") continue;
+      visited.add(id);
+      sourceInputs.push(input(upstream));
+      pending.push(upstream);
+    }
+  }
   return {
     ...step,
+    receiptTarget: { taskId: run.taskId, runId: run.runId, stepId: step.stepId, stepVersion: step.version },
     role: run.collaboration.roles.find(role => role.stepId === step.stepId) ?? null,
-    inputs: step.dependsOn.map(id => {
-      const upstream = byId.get(id);
-      return { stepId: id, stepVersion: upstream.version, status: upstream.status, receipt: upstream.receipt };
-    }),
+    inputs: direct.map(input),
+    ...(sourceInputs.length && { sourceInputs }),
+    ...(retest.length && { retest }),
   };
 }
 
 function nextRunAction(engine, run) {
-  if (run.status === "completed") return { action: "report", acceptance: run.acceptance };
+  if (run.status === "completed") return { ...collaborationNextAction(null, run), acceptance: run.acceptance };
   const paused = engine.getControlState().paused;
-  if (run.status === "awaiting_acceptance") return paused ? { action: "wait_for_unpause", readySteps: [] }
-    : { action: "accept_or_revise", runId: run.runId, runVersion: run.version, requirements: run.requirements };
+  if (run.status === "awaiting_acceptance") {
+    const { action } = collaborationNextAction(null, run, { paused });
+    return action === "wait_for_unpause" ? { action, readySteps: [] }
+      : { action, runId: run.runId, runVersion: run.version, requirements: run.requirements };
+  }
   const ready = run.steps.filter(step => step.status === "ready");
   const root = engine.repos.getTask(run.taskId);
   const steps = ready.map(step => ({ ...currentStep(step, run), handoff: workRunStepWakeup(engine, root, run, step) }));
-  if (paused) return { action: "wait_for_unpause", readySteps: steps };
-  const leadCheck = ready.find(step => step.stepId === run.collaboration.finalStepId);
-  if (leadCheck) {
-    const member = run.members.find(item => item.memberId === leadCheck.memberId);
-    if (isWorkRunLead(engine.repos.getTask(run.taskId), run, { actorAgent: member?.agent, actorSessionId: member?.conversationId })) {
-      return { action: "lead_check", step: currentStep(leadCheck, run) };
-    }
+  const resumeTargets = steps.map(step => step.handoff).filter(handoff => handoff?.state === "needs_host_resume");
+  const { action, stepIds, blockers } = collaborationNextAction(root, run, { paused, resumeStepIds: resumeTargets.map(target => target.stepId) });
+  if (action === "wait_for_unpause") return { action, readySteps: steps };
+  if (action === "lead_check") {
+    return { action, step: currentStep(ready.find(step => step.stepId === stepIds[0]), run) };
   }
   const candidates = run.steps.filter(step => step.status === "pending_binding").map(step => currentStep(step, run));
-  const resumeTargets = steps.map(step => step.handoff).filter(handoff => handoff?.state === "needs_host_resume");
   return {
-    action: resumeTargets.length ? "resume_bound_workers" : ready.length ? "continue_workers" : candidates.length ? "provision_members" : "inspect_dependencies",
+    action,
     readySteps: steps, bindingNeeded: candidates,
+    ...(blockers && { blockers }),
     ...(resumeTargets.length && { resumeTargets }),
     queuedMembers: run.members.filter(member => member.pendingBinding).map(member => member.memberId),
   };
@@ -381,10 +422,8 @@ function collaborationProgress(engine, task, run) {
     if (!task.metadata?.coordinationOnly) return null;
     const intake = latest(engine, task, "collaboration_intake");
     if (!intake) return null;
-    const plan = latest(engine, task, "collaboration_plan");
-    const approval = latest(engine, task, "collaboration_approve");
-    const pending = prepare(task, intake, plan?.specification, approval);
-    return { state: pending.state, nextAction: { action: pending.nextAction?.action || "inspect_plan", owner: task.from_agent } };
+    const pending = prepareSavedCollaboration(engine, task, intake);
+    return { state: pending.state, nextAction: { ...pending.nextAction, owner: task.from_agent } };
   }
   const root = engine.repos.getTask(run.taskId);
   const lead = coordinator(root, run);
@@ -392,11 +431,19 @@ function collaborationProgress(engine, task, run) {
   const steps = next.action === "provision_members" ? next.bindingNeeded : next.readySteps;
   const nextAction = { action: next.action, owner: next.action === "continue_workers" ? "members" : next.action === "accept_or_revise" ? run.acceptor || lead.agent : lead.agent };
   if (steps?.length) nextAction.steps = steps.map(({ stepId, memberId, version }) => ({ stepId, memberId, version }));
+  if (next.readySteps?.length && next.bindingNeeded?.length) {
+    nextAction.bindingNeeded = next.bindingNeeded.map(({ stepId, memberId, version }) => ({ stepId, memberId, version }));
+  }
+  if (next.resumeTargets?.length) nextAction.resumeStepIds = next.resumeTargets.map(target => target.stepId);
+  if (next.blockers) nextAction.blockers = next.blockers;
   if (next.step) nextAction.stepId = next.step.stepId;
   const lastEvent = engine.repos.listTaskEvents({ taskId: run.taskId, kind: "work_run_receipt", limit: 1 })[0];
   const lastActivity = lastEvent && { outcome: lastEvent.payload.outcome, stepId: lastEvent.payload.stepId,
     receiptId: lastEvent.logicalKey, at: lastEvent.createdAt };
-  return { state: run.status, runId: run.runId, runVersion: run.version, nextAction, lastActivity: lastActivity || null };
+  const delivered = run.steps.filter(step => step.receipt).length;
+  return { state: run.status, runId: run.runId, runVersion: run.version, nextAction, lastActivity: lastActivity || null,
+    progress: { delivered, total: run.steps.length, queued: run.queuedSteps?.length ?? 0 },
+    ...(run.acceptance && { disposition: run.acceptance.disposition, openQuestions: run.acceptance.openQuestions }) };
 }
 
 const phaseActions = { ready: "dispatch", pending_preflight: "check_preflight", cli_turn_ended: "inspect_delivery",
@@ -468,25 +515,24 @@ export function createCollaborationHandler(bridgeDb, actor, { worker = false, op
         if (!run) throw new Error("Start the collaboration before reading a work-step brief");
         const step = run.steps.find(item => item.stepId === required(stepId, "stepId"));
         if (!step || (!lead && step.memberId !== member?.memberId)) throw new Error("Collaboration brief is unavailable to this session");
-        return { ok: true, runId: run.runId, runVersion: run.version, step: currentStep(step, run) };
+        return { ok: true, runId: run.runId, runVersion: run.version,
+          mode: run.collaboration.mode, route: run.collaboration.route, step: currentStep(step, run) };
       }
       const initialIntake = latest(engine, root, "collaboration_intake");
       if (action === "claim_lead") {
         const intake = claimLead(engine, root, actor, args);
-        return { ok: true, taskId: root.id, intake, instructions: userInstructions(engine, root), ...prepare(root, intake) };
+        return { ok: true, taskId: root.id, intake, instructions: userInstructions(engine, root), ...prepareCollaborationDraft(root, intake) };
       }
       const attachment = latest(engine, root, "collaboration_lead_claim");
       const savedIntake = initialIntake ? { ...initialIntake, ...attachment } : null;
       if (savedIntake && !savedIntake.leadSessionId && !run) throw new Error("Open the intended native Lead session and call bridge_collaborate with action claim_lead");
       if (run && !lead) throw new Error("This action requires the current bound collaboration lead");
       if (!run) requireOriginLead(root, actor, savedIntake);
-      const savedPlan = latest(engine, root, "collaboration_plan");
-      const savedApproval = latest(engine, root, "collaboration_approve");
       if (action === "resume" || action === "status") {
         const instructions = userInstructions(engine, root);
         if (run) return { ok: true, state: run.status, run, instructions, nextAction: nextRunAction(engine, run) };
         const intake = savedIntake ?? { ...parseCollaborationIntent(root.prompt), permissions: root.permissions };
-        return { ok: true, intake, instructions, ...prepare(root, intake, savedPlan?.specification, savedApproval) };
+        return { ok: true, intake, instructions, ...prepareSavedCollaboration(engine, root, intake) };
       }
       if (action === "bind") {
         if (!run || !lead) throw new Error("Binding requires the current work run lead");
@@ -510,38 +556,35 @@ export function createCollaborationHandler(bridgeDb, actor, { worker = false, op
       const event = persisted ? checkMutationPayload(root, action, eventId, payload, engine) : null;
       if (event?.previous) {
         if (action === "start" && run) return { ok: true, result: { ...event.previous.result, duplicate: true }, state: run.status, run, nextAction: nextRunAction(engine, run) };
-        return action === "approve" ? { ok: true, approval: event.previous.result, duplicate: true } :
+        return action === "approve" ? { ok: true, approval: recordedApproval(event.previous.result), duplicate: true } :
           { ok: true, ...event.previous.result, duplicate: true };
       }
       if (run) throw new Error("The approved blueprint is attached to an active work run. Use resume or manage changes on the board.");
       const intake = savedIntake ?? (persisted ? captureCollaborationIntake(engine, root, actor, { mode }) :
         { ...parseCollaborationIntent(root.prompt, mode), permissions: root.permissions });
-      const effective = specification ?? savedPlan?.specification;
-      const chosen = intake.mode === "auto" && mode && mode !== "auto" ? { ...intake, mode } : intake;
-      if (mode && mode !== "auto" && mode !== chosen.mode) throw new Error("Collaboration mode was frozen at intake");
+      const { intake: chosen, specification: effective, approval: savedApproval } =
+        resolveCollaborationDraft(intake, ...draftEvents(engine, root), { mode, specification });
       if (action === "plan") {
-        const planned = prepare(root, chosen, effective, savedApproval);
+        const planned = prepareCollaborationDraft(root, chosen, effective, savedApproval);
         if (planned.plan) validatePlannedScopes(root, chosen, planned.plan);
+        if (planned.nextAction?.reason === "mode_changed") throw new Error(approvalProblems.mode_changed);
         if (event) record(engine, root, event.kind, event.key, payload, { ...planned, specification: effective ?? null });
         return { ok: true, ...planned };
       }
       if (action === "approve") {
-        const prior = prepare(root, chosen, effective, null);
+        const prior = prepareCollaborationDraft(root, chosen, effective);
         if (prior.mode !== "teamwork") throw new Error("Brief approval is for Teamwork");
         if (prior.state === "needs_plan") throw new Error("Prepare a complete Teamwork blueprint before approving its brief");
-        const approved = {
-          ...approvedBrief(root, chosen, approval),
-          comparisonProtocolFingerprint: hash(prior.plan.collaboration.comparisonProtocol ?? null),
-        };
-        record(engine, root, event.kind, event.key, payload, approved);
-        const planned = prepare(root, chosen, effective, approved);
+        validatePlannedScopes(root, chosen, prior.plan);
+        const { approval: approved, planned } = approveCollaborationDraft(root, chosen, effective, approvedBrief(root, chosen, approval));
+        record(engine, root, event.kind, event.key, payload, { ...approved, draft: { mode: planned.mode, specification: effective } });
         return { ok: true, approval: approved, ...planned };
       }
       requireRunnable(engine, root);
-      const planned = prepare(root, chosen, effective, savedApproval);
-      if (planned.state !== "ready") throw new Error(`Collaboration is ${planned.state}. Complete the next action returned by plan before starting.`);
-      if (planned.mode === "teamwork" && savedApproval.comparisonProtocolFingerprint !== hash(planned.plan.collaboration.comparisonProtocol ?? null)) {
-        throw new Error("The comparison protocol changed after approval. Approve the revised brief before starting.");
+      const planned = prepareCollaborationDraft(root, chosen, effective, savedApproval);
+      if (planned.state !== "ready") {
+        const reason = approvalProblems[planned.nextAction?.reason] ?? "Complete the next action returned by plan before starting.";
+        throw new Error(`Collaboration is ${planned.state}. ${reason}`);
       }
       const workPlan = bindWorkPlan(engine, root, actor, chosen, planned.plan, bindings);
       const result = startWorkRun(engine, { ...actor, taskId: root.id, eventId, workPlan, workMode: planned.plan.workMode, allowPendingBindings: true });

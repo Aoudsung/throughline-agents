@@ -9,13 +9,14 @@ const kinds = ['source', 'evidence', 'claim', 'decision', 'evaluation', 'checkpo
 const profiles = { type: 'string', enum: ['resume', 'analysis', 'review'] };
 const recipientProfiles = { type: 'string', enum: ['default', 'pro_macro', 'focused_curated', 'gemini_panoramic'] };
 const filters = Object.fromEntries(['topic', 'round', 'author', 'state', 'claim_status', 'object_key'].map(key => [key, string]));
-const roles = { type: 'string', enum: ['researcher', 'reviewer', 'implementer', 'brainstormer', 'optimizer', 'fact_observer'], description: 'Role header compiled deterministically.' };
-const stances = { type: 'string', enum: ['abductive_pioneer', 'deductive_auditor', 'zero_drift_executor'], description: 'Stance contract compiled deterministically.' };
+const roles = { type: 'string', enum: ['researcher', 'reviewer', 'implementer', 'brainstormer', 'optimizer', 'fact_observer'] };
+const stances = { type: 'string', enum: ['abductive_pioneer', 'deductive_auditor', 'zero_drift_executor'] };
 const schemas = {
   record: {
     required: ['kind', 'title', 'summary', 'scope', 'body'],
     properties: {
       kind: { type: 'string', enum: kinds }, title: string, summary: string, scope: string, body: string,
+      probe: { type: 'object', description: 'Question branches or an evidence-backed decision. See research-focus.md.' },
       author: string, topic: string, round: string, origin: string, external_key: string, object_key: string,
       aliases: { type: 'array', items: string }, claim_status: { type: 'string', enum: ['conjecture', 'derived', 'supported', 'refuted'] },
       depends_on: ids, relations: { type: 'array', items: { type: 'object', additionalProperties: false,
@@ -31,7 +32,7 @@ const schemas = {
     output: { type: 'string', description: 'New project-relative output path.' } } },
 };
 const descriptions = {
-  record: 'Save research record to project SQLite. Revisions require supersedes + reason; reuse external_key for idempotency.',
+  record: 'Save a record. Revise with supersedes + reason, replay with external_key.',
   search: 'Search compact records (status, scope, provenance); supports short/Chinese queries and aliases.',
   read: 'Read record version by ID in Unicode pages (default 6000 chars).',
   context: 'Assemble bounded context with verbatim controls, compiled role/stance header, JIT checks, and allowed evidence.',

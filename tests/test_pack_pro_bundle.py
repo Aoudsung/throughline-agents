@@ -73,6 +73,42 @@ class PackProBundleTests(unittest.TestCase):
             self.assertNotIn(".env", manifest)
             self.assertNotIn(".pi/project-session.json", names)
 
+    def test_no_unselected_metadata_or_host_state_in_export(self):
+        subprocess.run(["git", "branch", "-m", "private-branch-fixture"], cwd=self.project, check=True)
+        (self.project / "private-notes.md").write_text("omitted")
+        private = ("src/.codex/config.toml", "src/mcp_config.json", "src/targets.json",
+                   "src/pi-session-example.html", "src/runs.jsonl", "src/old.zip", "src/key.pfx")
+        for name in private:
+            path = self.project / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("not for export")
+        out = self.project / "review.zip"
+        pack_pro_bundle.build_pro_bundle(self.project, out, ["src"], prompt_file="prompt.md")
+        with zipfile.ZipFile(out) as archive:
+            self.assertEqual(set(archive.namelist()), {"BUNDLE_MANIFEST.md", "PRO_PROMPT.md", "src/model.py"})
+            manifest = archive.read("BUNDLE_MANIFEST.md").decode()
+            for literal in ("private-notes", "private-branch-fixture", "prompt.md"):
+                self.assertNotIn(literal, manifest)
+        for name in private:
+            with self.assertRaises(ValueError):
+                pack_pro_bundle.build_pro_bundle(self.project, out, ["src"], prompt_file=name)
+
+    def test_directory_and_glob_cannot_import_files_through_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            external = Path(tmp) / "notes.txt"
+            external.write_text("private text")
+            (self.project / "src/link.txt").symlink_to(external)
+            (self.project / "src/alias.txt").symlink_to(self.project / ".env")
+            (self.project / "src/linked-dir").symlink_to(external.parent)
+            for pattern in ("src", "s*", "src/*", "src/linked-dir/*"):
+                out = self.project / "safe.zip"
+                pack_pro_bundle.build_pro_bundle(self.project, out, [pattern])
+                with zipfile.ZipFile(out) as archive:
+                    self.assertLessEqual(set(archive.namelist()), {"BUNDLE_MANIFEST.md", "src/model.py"})
+            for pattern in ("src/link.txt", "src/linked-dir/notes.txt", "../*"):
+                with self.assertRaises(ValueError):
+                    pack_pro_bundle.build_pro_bundle(self.project, out, [pattern])
+
     def test_optional_include_sha256_flag(self):
         out_zip = self.project / "bundle-sha.zip"
         stdout = io.StringIO()

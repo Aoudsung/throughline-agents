@@ -28,16 +28,14 @@ PATCH_PILE_HEADING_RE = re.compile(
     r"^#{1,6}\s+.*(?:补充说明|追加规则|新增补充|临时规则|后续补充)",
     re.MULTILINE,
 )
-STALE_FRAMEWORK_RE = re.compile(
-    r"(?:/Users/aoudsung/Documents/Autoresearch-pipeline|\bDynaRT-RSI\b)",
-    re.IGNORECASE,
-)
-FOREIGN_HOME_RE = re.compile(r"/Users/(?!Shared/)([A-Za-z0-9._-]+)/")
+HOME_PATH_RE = re.compile(r"/(?:Users|home)/(?!Shared/)([^/\s]+)/")
 LEGACY_LEDGER_RE = re.compile(r"\b(?:research-log\.md|open-questions\.md)\b")
 MEMORY_CLI_USAGE_RE = re.compile(r"python3\s+\S*research_memory\.py\b")
 
 SECRET_OR_LEDGER_GIT_RE = re.compile(
-    r"^(?:\.research-memory/|\.agent-bridge/|\.pi/|\.research-orchestrator/|(?:.*/)?\.env(?:\..*)?$|.*ssh_document.*|.*\.(?:pem|key)$)",
+    r"^(?:.*/)?(?:\.(?:research-memory|agent-bridge|pi|research-orchestrator|ssh|aws)/"
+    r"|\.env(?:\..*)?$|.*ssh_document.*|.*\.(?:pem|key|p12|pfx|sqlite3?(?:-wal|-shm|-journal)?)$"
+    r"|(?:auth|credentials|secrets)\.json$|pi-session-.*\.html$|id_(?:rsa|ed25519)(?:\.pub)?$)",
     re.IGNORECASE,
 )
 
@@ -213,6 +211,19 @@ def _roots_overlap(a_raw: str, b_raw: str, base_a: Path, base_b: Path) -> bool:
 def _check_docs(project: Path, findings: list[dict], checked: list[str]) -> str:
     controls_text = ""
     has_memory_db = (project / ".research-memory" / "memory.sqlite3").is_file()
+    owner = HOME_PATH_RE.search(project.resolve().as_posix() + "/")
+    local_names = {Path.home().name, "your-name"}
+    if owner:
+        local_names.add(owner.group(1))
+
+    def check_home_paths(rel, text):
+        # Match copied workspace paths without recording a contributor's name in
+        # the rule, test data or diagnostics shared with a reviewer.
+        if any(match.group(1) not in local_names for match in HOME_PATH_RE.finditer(text)):
+            findings.append(_finding(
+                "DOC-002", "warning", rel,
+                f"{rel} references another user's home directory. Use a project-relative path.",
+            ))
 
     for rel, max_lines in DOC_LINE_BUDGETS.items():
         path = project / rel
@@ -261,15 +272,7 @@ def _check_docs(project: Path, findings: list[dict], checked: list[str]) -> str:
                     )
                 )
 
-        if STALE_FRAMEWORK_RE.search(text):
-            findings.append(
-                _finding(
-                    "DOC-002",
-                    "error",
-                    rel,
-                    f"{rel} contains stale hardcoded paths or project names ('Autoresearch-pipeline' / 'DynaRT-RSI').",
-                )
-            )
+        check_home_paths(rel, text)
         if has_memory_db and LEGACY_LEDGER_RE.search(text):
             findings.append(
                 _finding(
@@ -293,32 +296,13 @@ def _check_docs(project: Path, findings: list[dict], checked: list[str]) -> str:
                 )
 
     # Check other top-level/skill markdown docs (skip large trees or node_modules)
-    project_owner = None
-    m_owner = FOREIGN_HOME_RE.search(str(project.resolve()))
-    if m_owner:
-        project_owner = m_owner.group(1)
-
     for rel_md in ("charter.md", "README.md"):
         p = project / rel_md
         if not p.is_file() or p.is_symlink():
             continue
         checked.append(rel_md)
         txt = p.read_text(encoding="utf-8", errors="replace")
-        if STALE_FRAMEWORK_RE.search(txt):
-            findings.append(
-                _finding("DOC-002", "error", rel_md, f"{rel_md} contains stale template path/project reference.")
-            )
-        for match in FOREIGN_HOME_RE.finditer(txt):
-            if project_owner and match.group(1) != project_owner and match.group(1) not in {"your-name"}:
-                findings.append(
-                    _finding(
-                        "DOC-002",
-                        "warning",
-                        rel_md,
-                        f"{rel_md} references foreign home path '/Users/{match.group(1)}/'.",
-                    )
-                )
-                break
+        check_home_paths(rel_md, txt)
 
     return controls_text
 

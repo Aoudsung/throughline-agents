@@ -184,7 +184,8 @@ def validate_component(root, kind):
 def validate_workbench(runtime):
     for relative in ("src/workbench/server.mjs", "src/workbench/public/index.html",
                      "src/workbench/public/app.js", "src/workbench/public/styles.css",
-                     "src/workbench/public/demo-data.json"):
+                     "src/workbench/public/demo-data.json", "src/workbench/public/language.js",
+                     "src/workbench/public/estuary.svg"):
         if not (runtime / relative).is_file():
             raise SetupError("Workbench files are missing; install or upgrade the complete bundle: " + relative)
 
@@ -401,7 +402,7 @@ def cli_command(project, command, *args):
 
 def resume_action(project):
     return (f'Open your research client in {project} and send: '
-            '"Use $codex-research-orchestrator to resume from controls.md, charter.md, project.md and state.md."')
+            '"Use $codex-research-orchestrator to resume from controls.md, charter.md, project.md, current memory and pending work."')
 
 
 def result(command, changed, next_action, **details):
@@ -749,20 +750,20 @@ def initialize_workspace(args, project):
     texts = {
         "controls.md": "# Authoritative Research Question\n\nSource: user-provided via --question.\n\n## Question (verbatim)\n\n" + args.question,
         "charter.md": f"# {title}\n\nThe authoritative user-provided question is in [controls.md](controls.md).\n"
-                      "No scientific conclusion or additional user constraint has been recorded.\n",
+                      "Check the live research memory for current conclusions.\n",
         "project.md": "# Project Settings\n\n" + f"Project directory: {project}\nSkill directory: {skill}\n"
                       + f"Memory directory: {project / '.research-memory'}\n"
                       + f"Optional bridge runtime: {runtime_at(project)[0] or 'not installed'}\n"
                       + f"Optional bridge database: {project / '.agent-bridge/bridge.sqlite'} (separate from research memory).\n\n"
-                      "Controls: controls.md. Current checkpoint: state.md.\n"
+                      "Consult controls.md, live research memory and the snapshot in state.md.\n"
                       "This command records the question and initializes local records and memory.\n"
                       "Participants, external sharing, implementation, experiments, execution resources, budget, "
                       "and publication authorization: not recorded here; follow the user's actual instructions.\n",
-        "state.md": "# Current Research State\n\nStatus: ready to begin.\n"
-                    "Question: controls.md. Settings and authorization sources: project.md.\n"
-                    "No research results, active jobs, or participant bindings have been recorded.\n\n"
-                    "Next action: read controls.md and project.md, identify the question's scope and relevant "
-                    "evidence, and begin analysis within the user's recorded authorization.\n",
+        "state.md": "# Initial research checkpoint\n\n"
+                    "This snapshot was created at setup. Check live records before starting or resuming.\n\n"
+                    "Read controls.md and project.md. From the project root run "
+                    f"`{shlex.quote(sys.executable)} .agents/skills/codex-research-orchestrator/scripts/research_setup.py focus`. "
+                    "Check the latest evidence and active tasks even when no probes are listed.\n",
     }
     spec = importlib.util.spec_from_file_location("cro_setup_memory", skill / "scripts/research_memory.py")
     module = importlib.util.module_from_spec(spec)
@@ -818,6 +819,13 @@ def node_status(explicit=None):
         return {"status": "invalid", "path": executable}
 
 
+def provider_path(peer, executable):
+    # Standalone Codex rotates and prunes releases. Persist its stable launcher
+    # rather than expanding ~/.local/bin/codex to a disappearing version.
+    path = Path(executable).expanduser()
+    return str(path.absolute() if peer == "codex" else path.resolve())
+
+
 def provider_status(peers):
     return {peer: {"executable": shutil.which(AGENTS[peer][0]), "authentication": "not-verified"} for peer in peers}
 
@@ -835,7 +843,7 @@ def unified_entries_for(project, client, runtime, node, providers, tool_profile=
     for peer in sorted(AGENTS):
         exe = providers.get(peer, {}).get("executable")
         if exe:
-            environment[AGENTS[peer][1]] = str(Path(exe).resolve())
+            environment[AGENTS[peer][1]] = provider_path(peer, exe)
     entry = {
         "command": node,
         "args": [str(runtime / "src/servers/agent-bridge-mcp.mjs")],
@@ -867,7 +875,7 @@ def entries_for(project, client, peers, runtime, node, providers, tool_profile="
             environment["RESEARCH_MEMORY_PROJECT"] = str(project.resolve())
             environment["RESEARCH_MEMORY_PYTHON"] = str(Path(sys.executable).resolve())
         if providers[peer]["executable"]:
-            environment[AGENTS[peer][1]] = str(Path(providers[peer]["executable"]).resolve())
+            environment[AGENTS[peer][1]] = provider_path(peer, providers[peer]["executable"])
         entries["cro_" + peer.replace("-", "_")] = {
             "command": node, "args": [str(runtime / f"src/servers/{peer}-mcp.mjs")], "env": environment}
         if client == "codex":
@@ -1505,7 +1513,7 @@ def probe(args, project):
                 found = candidate
                 source = "project-mcp-config"
         providers[agent] = {
-            "executable": str(Path(found).resolve()) if found else None,
+            "executable": provider_path(agent, found) if found else None,
             "source": source,
             "authentication": "not-verified",
         }
@@ -1828,6 +1836,33 @@ def collaborate(args, project):
         return 130
 
 
+def show_focus(args, project, structured):
+    helper = Path(__file__).with_name("research_memory.py")
+    spec = importlib.util.spec_from_file_location("cro_focus_memory", helper)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    view = module.dispatch("focus", project, {"id": args.id})
+    if structured:
+        print(json_text(view), end="")
+        return
+    current = view["current"]
+    if current:
+        print(f"Q#{current['id']} [{current['state']}] {current['question']}")
+        print(f"  {current['decision']}  ·  {current['scope']}")
+        print(f"  {current['owner']} → {current['next']}")
+        if current["unassessed"]:
+            print("  Review records " + ", ".join(map(str, current["unassessed"])))
+    elif not view["decided"]:
+        print("No recorded probes. Check current evidence and tasks before choosing the next action.")
+    for key in ("stop", "hold"):
+        for item in view[key]:
+            print(f"{key.upper()}  {item['scope']} / Q#{item['id']}  " + ", ".join(item["steps"]))
+    for decision in sorted(view["decided"], key=lambda d: -d["decision_id"])[:3]:
+        print(f"Decision #{decision['decision_id']} [{decision['scope']}]  {decision['next']}")
+    if view["other_pending"] or len(view["decided"]) > 3:
+        print("Use --json for the complete list, or --id to inspect a question.")
+
+
 def parser():
     root = Parser(description=__doc__, epilog="Setup stays project-local. Workbench actions run only when explicitly submitted in its interface.")
     root.add_argument("--project", default=argparse.SUPPRESS, help="Project directory (default: current directory)")
@@ -1836,6 +1871,7 @@ def parser():
     for name, description in (("install", "Copy the skill and optional bundled runtime into a project"),
                               ("update", "Check or update a managed project from GitHub"),
                               ("init", "Create records and memory, or resume an existing workspace"),
+                              ("focus", "Show the current research decision and affected work"),
                               ("connect", "Prepare project MCP configuration; apply only when requested"),
                               ("doctor", "Inspect readiness without modifying project state"),
                               ("lint", "Run read-only static and runtime-state lint checks"),
@@ -1871,6 +1907,8 @@ def parser():
             command.add_argument("--tool-profile", choices=("auto", "compact", "lead", "worker", "full"), default="auto",
                                  help="MCP bridge tool exposure profile (auto deduplicates multi-peer schemas)")
             command.add_argument("--apply", action="store_true", help="Register project config for Codex, Claude Code or Antigravity CLI/IDE")
+        if name == "focus":
+            command.add_argument("--id", type=int, help="Inspect a current question by record ID")
         if name == "probe":
             command.add_argument("--node", help="Node >=24 executable path or command")
         if name == "lint":
@@ -1941,6 +1979,9 @@ def main(argv=None):
         project = project.resolve()
         if project.exists() and not project.is_dir():
             raise SetupError("--project must be a directory")
+        if args.command == "focus":
+            show_focus(args, project, structured)
+            return 0
         if args.command == "workbench":
             return workbench(args, project)
         if args.command == "collaborate":

@@ -34,7 +34,8 @@ async function nativeFixture(run) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'native-agentapi-'));
   const sent = path.join(root, 'sent.jsonl');
   const executable = path.join(root, 'agentapi-host');
-  fs.writeFileSync(executable, `#!${process.execPath}
+  // Bundled Node binaries on macOS can have spaces in their absolute path.
+  fs.writeFileSync(executable, `#!/usr/bin/env node
 import fs from 'node:fs';
 const [, , subcommand, command, recipient, content] = process.argv;
 if (subcommand !== 'agentapi') process.exit(2);

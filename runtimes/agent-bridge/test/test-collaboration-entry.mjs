@@ -255,7 +255,7 @@ test("Teamwork stalls dependent work on separate current milestone checks", asyn
 
 test("native Teamwork chip preserves a large research plan with nested Boost, comparative design and two-slot waves", async t => {
   const f = setup(t);
-  const suffix = " 那么究竟有没有能够让无论是 7B 还是 1.5B 乃至其他参数量的模型在 TextCrafter、ALFWorld 与 WebShop 都能取得 SOTA 表现的方案呢？Use a very large team of agents. 从而为我构建出一个真正可行且 excellent 的方案. 推进方案与实现的系统升级 过程中要采用/boost 来驱动各个 subagent，从而确保整个方案的质量。不允许任何非公平实验对比的设置";
+  const suffix = " 比较小型和大型预测器在三组模拟传感器数据上的效果。Use a very large team of agents. 每项任务都使用 /boost。只允许公平实验对比。";
   const nativePrompt = String.raw`[/teamwork]\(slashCommand;teamwork)` + suffix;
   const opened = await f.lead("collaborate", { action: "open", objective: nativePrompt, eventId: "native", cwd: f.project });
   const { taskId } = opened;
@@ -267,9 +267,9 @@ test("native Teamwork chip preserves a large research plan with nested Boost, co
 
   const specification = { route: "general", maxParallel: 2, milestones: [
     { ...track("environments", "Establish environment-specific check definitions"), mode: "swarm", tracks: [
-      track("textcrafter", "Check TextCrafter task and split definitions"),
-      track("alfworld", "Check ALFWorld task and split definitions"),
-      track("webshop", "Check WebShop task and split definitions"),
+      track("harbor", "Check Harbor task and split definitions"),
+      track("forest", "Check Forest task and split definitions"),
+      track("valley", "Check Valley task and split definitions"),
       track("baseline", "Check evidence of matched baseline availability"),
     ] },
     track("design", "Specify a feasible design across model sizes", { dependsOn: ["environments"] }),
@@ -277,7 +277,7 @@ test("native Teamwork chip preserves a large research plan with nested Boost, co
   const missingProtocol = await f.lead("collaborate", { action: "plan", taskId, specification });
   assert.equal(missingProtocol.nextAction.action, "author_comparison_protocol");
   specification.comparisonProtocol = {
-    purpose: "design", dimensions: { modelSize: ["1.5B", "7B"], environment: ["TextCrafter", "ALFWorld", "WebShop"] },
+    purpose: "design", dimensions: { modelSize: ["small", "large"], environment: ["Harbor", "Forest", "Valley"] },
     matchFields: ["split", "interactionBudget", "selectionRule"], openDimensions: ["modelSize"],
   };
   const prepared = await f.lead("collaborate", { action: "plan", taskId, specification, eventId: "blueprint" });
@@ -287,7 +287,7 @@ test("native Teamwork chip preserves a large research plan with nested Boost, co
     type: "existing_authorization", sourceRefs: [opened.intake.sourceRef], successCriteria: ["Provide a reproducible matched comparison design"],
   } });
   assert.equal(approved.state, "ready");
-  assert.match(approved.approval.constraints.join("\n"), /不允许任何非公平实验对比的设置/);
+  assert.match(approved.approval.constraints.join("\n"), /只允许公平实验对比/);
   const initial = await f.lead("collaborate", { action: "start", taskId, eventId: "run" });
   let run = initial.run;
   assert.equal(run.members.filter(member => !member.pendingBinding).length, 1);
@@ -359,4 +359,283 @@ test("cold collaboration intake reads explicit strategy in its own instruction s
       assert.equal(planned.plan.collaboration.requestedStrategy.boostScope, "substantive_tracks");
     }
   }
+});
+
+test("initial collaboration binding preserves early delivery without releasing its dependents", async t => {
+  const f = setup(t);
+  const { taskId, roleBriefs } = await f.lead("collaborate", {
+    action: "open", mode: "boost", objective: "Implement cache invalidation",
+    eventId: "open", cwd: f.project, writeRoots: [f.project],
+  });
+  const { worker, memberTaskId } = await f.provision(taskId, roleBriefs[0]);
+  const initial = await worker("complete_task", { taskId: memberTaskId, result: "candidate v1" });
+  assert.equal(initial.task.metadata.workflow.status, "delivered");
+  const args = { action: "start", taskId, eventId: "start", bindings: { candidate: { taskId: memberTaskId } } };
+  const { run } = await f.lead("collaborate", args);
+  assert.deepEqual(run.readySteps, ["candidate"]);
+  assert.equal(run.steps[0].receipt, null);
+  assert.equal((await f.lead("collaborate", args)).result.duplicate, true);
+  const later = await deliver(worker, taskId, "candidate", 1, "versioned");
+  assert.deepEqual(later.result.bindingNeededSteps, ["candidate-challenge"]);
+});
+
+test("claim rejects missing parent restrictions before any worker starts", async t => {
+  const f = setup(t);
+  const { taskId } = await f.lead("collaborate", {
+    action: "open", mode: "boost", objective: "Investigate the cache", cwd: f.project,
+    eventId: "open", forbiddenOperations: ["No external publication"],
+  });
+  const create = async (id, forbiddenOperations) => f.lead("create_task", {
+    taskId: id, assignedTo: "codex", prompt: "Read cache logs", cwd: f.project, forbiddenOperations, autoWakeup: false,
+  });
+  await create("missing", []);
+  const worker = f.connect("worker", "worker");
+  await worker("claim_task", { taskId: "missing", collaborationTaskId: taskId }, /forbiddenOperations.*No external publication/);
+  const replacement = await create("restricted", ["No external publication"]);
+  await worker("claim_task", { taskId: replacement.task.id, collaborationTaskId: taskId });
+  const start = await f.lead("collaborate", { action: "start", taskId, eventId: "start", bindings: { candidate: { taskId: "restricted" } } });
+  assert.deepEqual(start.run.readySteps, ["candidate"]);
+});
+
+test("research route checks the decisive observation once and reopens only its dependents", async t => {
+  const f = setup(t);
+  const opened = await f.lead("collaborate", { action: "open", mode: "teamwork",
+    objective: "Audit temporal validity and decide whether to scale", eventId: "open", cwd: f.project });
+  const { taskId } = opened;
+  const specification = { route: "research", milestones: [
+    track("audit", "Audit timestamps"), track("scale", "Decide on training", { dependsOn: ["audit"] }),
+  ] };
+  const plan = await f.lead("collaborate", { action: "plan", taskId, eventId: "plan", specification });
+  assert.equal(plan.plan.steps.length, 6);
+  const challenge = await f.lead("collaborate", { action: "plan", mode: "teamwork", objective: "Study timestamp leakage",
+    specification: { ...specification, strategy: { boostScope: "substantive_tracks" } } });
+  assert.equal(challenge.plan.collaboration.boostPairs.length, 3);
+  assert.equal(challenge.plan.steps.length, 7);
+  assert.deepEqual(challenge.plan.steps.find(s => s.stepId === "milestone-scale").dependsOn, ["boost-check:milestone-audit"]);
+  await f.lead("collaborate", { action: "start", taskId, eventId: "start" }, /needs_approval/);
+  await f.lead("collaborate", { action: "approve", taskId, eventId: "approve", approval: {
+    type: "existing_authorization", sourceRefs: [opened.intake.sourceRef], successCriteria: ["use the correct cutoff"],
+  } });
+  const sessions = new Map();
+  for (const role of plan.roleBriefs.filter(r => r.memberId !== "lead")) {
+    sessions.set(role.memberId, await f.provision(taskId, role));
+  }
+  const { run } = await f.lead("collaborate", { action: "start", taskId, eventId: "start",
+    bindings: Object.fromEntries([...sessions].map(([key, child]) => [key, {taskId:child.memberTaskId}])) });
+  const [author, check, downstream] = run.steps;
+  assert.deepEqual(run.readySteps, [author.stepId]);
+  const byStep = s => sessions.get(s.memberId).worker;
+  await deliver(byStep(author),taskId,author.stepId,1,"audit1");
+  const failed = await deliver(byStep(check),taskId,check.stepId,1,"late-column",{
+    outcome:"counterexample", counterexample:{stepId:author.stepId, description:"Future values included",evidenceRefs:["log:late"]},
+  });
+  assert.deepEqual(failed.result.readySteps,[author.stepId]);
+  assert.equal((await deliver(byStep(author),taskId,author.stepId,1,"stale")).result.staleForTransition,true);
+  await deliver(byStep(author), taskId, author.stepId, 2,"audit2");
+  const verified = await deliver(byStep(check),taskId,check.stepId,2,"rechecked");
+  assert.deepEqual(verified.result.readySteps,[downstream.stepId]);
+});
+
+test("parent-aware creation inherits restrictions before a child can reserve a path", async t => {
+  const f = setup(t);
+  const {taskId}=await f.lead("collaborate",{
+    action:"open", eventId:"open", cwd:f.project, mode:"boost", objective:"Implement cache reset",
+    readRoots:[f.project], writeRoots:["cache"], forbiddenOperations:["No external publication"],
+  });
+  const args={taskId:"scoped",cwd:f.project,collaborationTaskId:taskId,assignedTo:"codex",prompt:"Implement reset",
+    writeRoots:["cache"],forbiddenOperations:["No new dependencies"],autoWakeup:false};
+  await f.connect("unrelated")("create_task",args,/bound lead/i);
+  await f.lead("create_task",{...args,writeRoots:["outside"]},/approved writeRoots/);
+  const child = await f.lead("create_task",args);
+  assert.deepEqual(new Set(child.task.permissions.forbiddenOperations),new Set(["No external publication","No new dependencies"]));
+  const other = await f.lead("collaborate",{
+    action:"open",eventId:"second",cwd:f.project,mode:"boost",objective:"Implement independent reset",writeRoots:["cache"],
+  });
+  const worker=f.connect("writer","worker");
+  await worker("claim_task",{taskId:"scoped",collaborationTaskId:other.taskId},/intended host session/);
+  await worker("claim_task",{taskId:"scoped",collaborationTaskId:taskId});
+  const started=await f.lead("collaborate",{action:"start",taskId,eventId:"run",bindings:{candidate:{taskId:"scoped"}}});
+  assert.deepEqual(started.run.readySteps,["candidate"]);
+});
+
+test("Boost separates an improvement from a fix or read-only diagnosis, with a traceable retest", async t => {
+  const f = setup(t);
+  const open = (eventId, objective) => f.lead("collaborate", {
+    action: "open", eventId, objective, cwd: f.project, writeRoots: ["src"],
+  });
+  for (const [key, prompt, route] of [
+    ["en", "Fix the stale cache bug", "coding"], ["zh", "修复缓存失效", "coding"],
+    ["readonly", "只读检查，不要修复代码", "investigation"], ["review", "Improve the proposed evaluation", "improvement"],
+  ]) {
+    const candidate = await open(key, "/boost " + prompt);
+    assert.equal(candidate.route, route);
+    assert.equal(candidate.roleBriefs[0].writeRoots.length, route === "investigation" ? 0 : 1);
+    assert.deepEqual(candidate.roleBriefs[1].writeRoots, []);
+    assert.doesNotMatch(candidate.roleBriefs[1].brief, /Exclusive write scope/);
+  }
+  const { taskId, roleBriefs } = await open("improve", "/boost 改进这个公平比较方案");
+  const author = await f.provision(taskId, roleBriefs[0]);
+  const check = await f.provision(taskId, roleBriefs[1]);
+  const reviewer = roleBriefs[1].stepId;
+  await f.lead("collaborate", { action:"start", taskId, eventId:"start", bindings:{
+    candidate:{taskId:author.memberTaskId}, [reviewer]:{taskId:check.memberTaskId},
+  }});
+  await deliver(author.worker, taskId, "candidate", 1, "baseline-v1");
+  await deliver(check.worker, taskId, reviewer, 1, "missing", {summary:"looks good"}, /check.test/);
+  await deliver(check.worker, taskId, reviewer, 1, "reject", {
+    outcome:"counterexample", counterexample:{stepId:"candidate", description:"Seed 42 absent", evidenceRefs:["csv:42"]},
+  });
+  await deliver(author.worker, taskId, "candidate", 2, "matched-v2");
+  const brief = (await check.worker("collaborate",{action:"brief",taskId,stepId:reviewer})).step;
+  assert.deepEqual(brief.retest[0].evidenceRefs,["csv:42"]);
+  assert.equal(brief.inputs[0].receipt.receiptId,"matched-v2");
+  const observation = {test:"Count matched seeds",observed:"All three match",alternative:"Also report the worst seed"};
+  await deliver(check.worker,taskId,reviewer,2,"rechecked",{check:observation});
+  const current = (await f.connect("lead")("collaborate",{action:"resume",taskId})).nextAction.step;
+  assert.equal(current.sourceInputs[0].receipt.receiptId,"matched-v2");
+  assert.equal(current.inputs[0].receipt.check.alternative, observation.alternative);
+  assert.deepEqual(current.inputs[0].receipt.check.inputs,[{stepId:"candidate",stepVersion:2,receiptId:"matched-v2"}]);
+  assert.equal(JSON.stringify(current).includes("baseline-v1"),false);
+});
+
+test("Swarm can challenge a fast track during slow work and integrate both source versions", async t => {
+  const f = setup(t);
+  const {taskId}=await f.lead("collaborate",{action:"open",objective:"/swarm Check input and metric",eventId:"open",cwd:f.project});
+  const specification={tracks:[track("input","Audit input",{mode:"boost"}), track("metric","Audit metric")],maxParallel:2,requireChecks:true};
+  const plan=await f.lead("collaborate",{action:"plan",taskId,eventId:"plan",specification});
+  const peers=new Map();
+  for(const role of plan.roleBriefs.filter(r=>r.memberId!=="lead")) peers.set(role.stepId,await f.provision(taskId,role));
+  const {run}=await f.lead("collaborate",{action:"start",taskId,eventId:"start",
+    bindings:Object.fromEntries([...peers].map(([key,value])=>[key,{taskId:value.memberTaskId}]))});
+  const complete=(stepId,extra={})=>deliver(peers.get(stepId).worker,taskId,stepId,1,stepId+"-ok",extra);
+  assert.deepEqual(run.readySteps,["track-input","track-metric"]);
+  const first=await complete("track-input");
+  assert.deepEqual(new Set(first.result.readySteps),new Set(["track-metric","boost-check:track-input"]));
+  const review={check:{test:"Recompute the paired delta",observed:"Three matched rows"}};
+  await complete("boost-check:track-input",review);
+  await complete("track-metric");
+  await complete("swarm-verify:1",review);
+  const integration=peers.get("swarm-integrate").worker;
+  const {step}=await integration("collaborate",{action:"brief",taskId,stepId:"swarm-integrate"});
+  assert.deepEqual(step.sourceInputs.map(i=>i.receipt.receiptId).sort(),["track-input-ok","track-metric-ok"]);
+  assert.equal(step.inputs.length,2);
+  await complete("swarm-integrate",{outcome:"counterexample",counterexample:{
+    stepId:"track-metric",description:"Wrong denominator",evidenceRefs:["metric:17"]}});
+  const reopened=await f.lead("collaborate",{action:"resume",taskId});
+  assert.deepEqual(reopened.run.readySteps,["track-metric"]);
+  assert.equal(reopened.run.steps.find(s=>s.stepId==="track-input").version,1);
+  assert.equal(reopened.run.steps.find(s=>s.stepId==="swarm-integrate").version,2);
+});
+
+test("A blocked Swarm worker releases capacity, keeps its work, and can request resumption", async t=>{
+  const f=setup(t);
+  const {taskId}=await f.lead("collaborate",{action:"open",objective:"/swarm Separate tasks",eventId:"open",cwd:f.project});
+  const specification={tracks:[track("a","A"),track("b","B")],maxParallel:1};
+  const {roleBriefs}=await f.lead("collaborate",{action:"plan",taskId,specification,eventId:"plan"});
+  const first=await f.provision(taskId,roleBriefs[0]), second=await f.provision(taskId,roleBriefs[1]);
+  await f.lead("collaborate",{action:"start",taskId,eventId:"start",bindings:{
+    "track-a":{taskId:first.memberTaskId},"track-b":{taskId:second.memberTaskId},
+  }});
+  const blocked=await deliver(first.worker,taskId,"track-a",1,"no-log",{outcome:"blocked",summary:"Restore missing logs"});
+  assert.deepEqual(blocked.result.readySteps,["track-b"]);
+  let state=await f.connect("lead")("collaborate",{action:"resume",taskId});
+  assert.equal(state.nextAction.blockers[0].summary,"Restore missing logs");
+  assert.equal(state.run.steps[0].receipt,null);
+  await deliver(second.worker,taskId,"track-b",1,"b");
+  state=await f.lead("collaborate",{action:"status",taskId});
+  assert.equal(state.nextAction.action,"resolve_blocker");
+  await deliver(first.worker,taskId,"track-a",1,"skip",{},/blocked/);
+  await deliver(first.worker,taskId,"track-a",1,"resolved",{outcome:"progress",summary:"Logs restored"});
+  const completed=await deliver(first.worker,taskId,"track-a",1,"a");
+  assert.deepEqual(completed.result.bindingNeededSteps,["swarm-verify:1"]);
+  assert.equal((await f.lead("collaborate",{action:"resume",taskId})).nextAction.blockers,undefined);
+});
+
+test("Swarm detects overlapping declared writes before either worker is bound",async t=>{
+  const f=setup(t);
+  const {taskId}=await f.lead("collaborate",{action:"open",objective:"/swarm Update separate components",
+    eventId:"open",cwd:f.project,writeRoots:[f.project]});
+  const tracks=[track("a","Owner A",{writeRoots:["src"]}),track("b","Owner B",{writeRoots:["src/sub"]})];
+  await f.lead("collaborate",{action:"start",taskId,eventId:"run",specification:{tracks}},/WRITE_ROOT_CONFLICT/);
+});
+
+test("Teamwork approval survives restart but cannot authorize a different deliverable",async t=>{
+  const f=setup(t);
+  const opened=await f.lead("collaborate",{action:"open",objective:"/teamwork Audit and summarize",eventId:"open",cwd:f.project});
+  const {taskId}=opened;
+  const original={milestones:[track("audit","Audit numbers"),track("summary","Report",{dependsOn:["audit"]})]};
+  const approve={action:"approve",taskId,eventId:"agree",specification:original,approval:{
+    type:"existing_authorization",sourceRefs:[opened.intake.sourceRef],successCriteria:["Deliver both stages"],
+  }};
+  const approved=await f.lead("collaborate",approve);
+  const lead=f.connect("lead");
+  assert.equal((await lead("collaborate",approve)).duplicate,true);
+  const restored=await lead("collaborate",{action:"resume",taskId});
+  assert.equal(restored.state,"ready");
+  assert.deepEqual(restored.plan,approved.plan);
+  const start={action:"start",taskId,eventId:"run"};
+  for(const specification of [
+    {milestones:original.milestones.slice(0,1)},
+    {milestones:original.milestones.map(m=>({...m,acceptance:"Different criterion"}))},
+    {...original,requirements:[{id:"new",description:"Extra work"}]},
+    {...original,maxParallel:1}, {...original,requireChecks:true},
+  ]) await lead("collaborate",{...start,specification},/needs_approval/);
+  const equivalent={milestones:original.milestones.map(m=>({mode:"work",dependsOn:[],...m}))};
+  const running=await lead("collaborate",{...start,specification:equivalent});
+  assert.equal(running.state,"active");
+  assert.equal((await lead("collaborate",{...start,specification:equivalent})).result.duplicate,true);
+});
+
+test("a partial Teamwork result can cite only the mapped milestone's verified exit", async t=>{
+  const f=setup(t);
+  const opened=await f.lead("collaborate",{action:"open",objective:"/teamwork Audit the data before training",cwd:f.project,eventId:"open"});
+  const {taskId}=opened;
+  const specification={route:"research",requireChecks:true,
+    milestones:[track("audit","Data checks"),track("train","Train",{dependsOn:["audit"]})],
+    requirements:[{id:"data",milestoneId:"audit",description:"Check the data"},{id:"model",milestoneId:"train",description:"Deliver model"}]};
+  const plan=await f.lead("collaborate",{action:"approve",taskId,eventId:"approved",specification,approval:{
+    type:"existing_authorization",sourceRefs:[opened.intake.sourceRef],successCriteria:["Requested stages verified"]}});
+  const [author,reviewer]=plan.roleBriefs;
+  const first=await f.provision(taskId,author);
+  const second=await f.provision(taskId,reviewer);
+  await f.lead("collaborate",{action:"start",taskId,eventId:"start",bindings:{
+    [author.memberId]:{taskId:first.memberTaskId},[reviewer.memberId]:{taskId:second.memberTaskId},
+  }});
+  await deliver(first.worker,taskId,author.stepId,1,"data");
+  await deliver(second.worker,taskId,reviewer.stepId,1,"checked",{check:{test:"Check partitions",observed:"No overlap"}});
+  const {run}=await f.lead("collaborate",{action:"resume",taskId});
+  const partial=(stepId,receiptId,stepVersion=1)=>({taskId,runId:taskId,eventId:"close",runVersion:run.version,
+    disposition:"partial",summary:"Data checked, no training budget",openQuestions:["Model result unmeasured"],
+    requirementEvidence:run.requirements.map(({requirementId})=>requirementId==="data"
+      ?{requirementId,stepId,stepVersion,receiptId,evidenceRefs:["artifact:"+receiptId]}
+      :{requirementId,assessment:"insufficient",explanation:"No training budget"})});
+  await f.lead("accept_task_delivery", partial(author.stepId,"data"), /Invalid evidence source/);
+  await f.lead("accept_task_delivery", partial(reviewer.stepId,"checked",2), /current step receipt/);
+  const answer=await f.lead("accept_task_delivery",partial(reviewer.stepId,"checked"));
+  assert.equal(answer.result.disposition,"partial");
+  const status=await f.lead("get_task_overview",{taskId});
+  assert.equal(status.disposition,"partial");
+  assert.deepEqual(status.openQuestions,["Model result unmeasured"]);
+});
+
+test("compact workers receive valid receipt targets while the Lead sees other available slots",async t=>{
+  const f=setup(t);
+  const compact=f.connect("compact-lead","compact");
+  const {taskId}=await compact("collaborate",{action:"open",mode:"swarm",objective:"Check two inputs",eventId:"one",cwd:f.project});
+  const tracks=[track("a","Input A"),track("b","Input B")];
+  const plan=await compact("collaborate",{action:"plan",taskId,eventId:"plan",specification:{tracks,requireChecks:true}});
+  const child=await compact("dispatch",{action:"create_task",target:"codex",cwd:f.project,prompt:"Inspect A",collaborationTaskId:taskId});
+  const agent=f.connect("compact-agent","compact");
+  const claim=await agent("deliver",{action:"claim",taskId:child.task.id,collaborationTaskId:taskId});
+  assert.equal(claim.collaborationTaskId,taskId);
+  await compact("collaborate",{action:"start",taskId,eventId:"start",bindings:{"track-a":{taskId:child.task.id}}});
+  const overview=await compact("status",{action:"task",taskId});
+  assert.deepEqual(overview.nextAction.bindingNeeded.map(b=>b.stepId),["track-b"]);
+  assert.deepEqual(overview.nextAction.resumeStepIds,["track-a"]);
+  const {step,mode}=await agent("collaborate",{action:"brief",taskId,stepId:plan.roleBriefs[0].stepId});
+  assert.equal(mode,"swarm");
+  const done=await agent("deliver",{action:"receipt",...step.receiptTarget,outcome:"delivered",receiptId:"a1",
+    summary:"Column A is present",evidence:["input.csv:1"]});
+  assert.equal(done.result.mode,"swarm");
+  assert.deepEqual(done.result.bindingNeededSteps,["track-b"]);
 });

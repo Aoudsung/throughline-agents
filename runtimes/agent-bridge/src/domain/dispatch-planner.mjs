@@ -8,44 +8,8 @@ import {
   normalizeModelId,
 } from "./model.mjs";
 
-export const WORKLOAD_TYPES = Object.freeze([
-  "macro_breakthrough",
-  "panoramic_design",
-  "math_or_efficiency_audit",
-  "blind_review",
-  "coupled_core_impl",
-  "bounded_module_or_data",
-  "log_evidence_extract",
-  "runtime_status_monitor",
-]);
-
-const WORKLOAD_ALIASES = Object.freeze({
-  math_audit: "math_or_efficiency_audit",
-  efficiency_audit: "math_or_efficiency_audit",
-  audit: "math_or_efficiency_audit",
-  review: "blind_review",
-  blind_audit: "blind_review",
-  blind_analysis: "blind_review",
-  impl: "coupled_core_impl",
-  coding: "coupled_core_impl",
-  code: "coupled_core_impl",
-  module: "bounded_module_or_data",
-  design: "panoramic_design",
-  architecture: "panoramic_design",
-  macro: "macro_breakthrough",
-  extract: "log_evidence_extract",
-  monitor: "runtime_status_monitor",
-  status: "runtime_status_monitor",
-});
-
-export function normalizeWorkloadAlias(workload, fallback = "coupled_core_impl") {
-  if (!workload || typeof workload !== "string") return fallback;
-  const trimmed = workload.trim();
-  if (!trimmed) return fallback;
-  if (WORKLOAD_TYPES.includes(trimmed)) return trimmed;
-  const lowered = trimmed.toLowerCase();
-  return WORKLOAD_ALIASES[lowered] || trimmed;
-}
+import { WORKLOAD_TYPES, normalizeWorkloadAlias } from "./workloads.mjs";
+export { WORKLOAD_TYPES, normalizeWorkloadAlias };
 
 const TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled"]);
 const CHANNELS = ["codex", "pi_pinned", "antigravity", "pi_task_explicit", "web_pro"];
@@ -118,6 +82,27 @@ const DEFAULT_ROLES = {
   log_evidence_extract: "explorer",
   runtime_status_monitor: "default",
 };
+
+export function isCodexModelAssigned(model, policy) {
+  if (policy?.modelCatalog !== undefined) {
+    return Object.entries(policy.modelCatalog).some(([id, row]) =>
+      row.channels?.includes("codex") && areModelsEquivalent(id, model, policy.modelAliases));
+  }
+  const assigned = Object.values(policy?.effortRoutingPolicy || {})
+    .flatMap(rule => Array.isArray(rule?.models) ? rule.models : [])
+    .filter(id => /^(?:gpt|codex)-/.test(id));
+  return !assigned.length || assigned.some(id => areModelsEquivalent(id, model, policy?.modelAliases));
+}
+
+// Built-in roles supply defaults. A newly released native model may be requested
+// explicitly when the current Codex account exposes it and no project list overrides it.
+export function needsCodexDiscovery({ explicitModel, explicitChannel }, policy) {
+  if (policy?.modelCatalog !== undefined || (explicitChannel && explicitChannel !== "codex") ||
+      typeof explicitModel !== "string" || !/^(?:gpt|codex)-[a-z0-9.-]+$/.test(explicitModel) ||
+      Object.hasOwn(DEFAULT_MODEL_CATALOG, explicitModel) ||
+      policy?.forbiddenExecutorModels?.includes(explicitModel)) return false;
+  return isCodexModelAssigned(explicitModel, policy);
+}
 
 function invalidCatalog(message) {
   return new BridgeUserError(REASONS.MODEL_CHANNEL_MISMATCH, `Invalid collaborators.json modelCatalog: ${message}`);
@@ -486,6 +471,7 @@ export function selectDispatchCandidate(request = {}, context = {}) {
       throw invalidCatalog(`'${model}' has an incompatible channel; authorized channels are ${authorized.join(", ")}.`);
     }
     return sessionIndependentChannels(entry.channels, isolation)
+      .filter(channel => channel !== "codex" || isCodexModelAssigned(model, policy))
       .filter((channel) => !explicitChannel || explicitChannel === channel);
   };
 
@@ -499,6 +485,10 @@ export function selectDispatchCandidate(request = {}, context = {}) {
     candidate = providerQualified
       ? findExactModel(explicitModel) || registeredCandidate
       : findModel(explicitModel) || registeredCandidate;
+    if (!candidate && needsCodexDiscovery(request, policy) &&
+        context.liveCodexModel?.model === explicitModel && context.liveCodexModel.supportedEfforts?.length) {
+      candidate = [explicitModel, { channels: ["codex"], capabilities: [] }];
+    }
     if (!candidate) {
       throw new BridgeUserError(
         REASONS.MODEL_CHANNEL_MISMATCH,
@@ -646,10 +636,13 @@ export function selectDispatchCandidate(request = {}, context = {}) {
 /**
  * Assemble complete pre-dispatch plan (to be paired with `effort-judge.mjs`).
  */
-export function buildDispatchPlan(request = {}, context = {}, judgedEffortResult = null) {
-  const selection = selectDispatchCandidate(request, context);
+export function buildDispatchPlan(request = {}, context = {}, judgedEffortResult = null,
+  selection = selectDispatchCandidate(request, context)) {
   const policy = context.policy || null;
-  const selectedEffort = judgedEffortResult?.effort || selection.fixedEffort || null;
+  if (selection.fixedEffort && judgedEffortResult?.effort && selection.fixedEffort !== judgedEffortResult.effort) {
+    throw new BridgeUserError(REASONS.DISPATCH_PLAN_MISMATCH, "The selected effort conflicts with this role's fixed policy.");
+  }
+  const selectedEffort = selection.fixedEffort || judgedEffortResult?.effort || null;
   const reuseDecision = evaluateSubagentReuse({
     candidateSubagents: request.candidateSubagents || [],
     selectedAgent: selection.selectedAgent,
@@ -686,6 +679,9 @@ export function buildDispatchPlan(request = {}, context = {}, judgedEffortResult
     effortSource: judgedEffortResult?.source || (selection.fixedEffort ? "fixed" : null),
     effortReason: judgedEffortResult?.reason || null,
     effortCached: Boolean(judgedEffortResult?.cached),
+    ...(selection.selectedChannel === "codex" && selectedEffort ? {
+      spawnArgs: { model: selection.selectedModel, reasoning_effort: selectedEffort, fork_turns: "none" },
+    } : {}),
     reuseDecision,
     handoffBootstrap,
   };

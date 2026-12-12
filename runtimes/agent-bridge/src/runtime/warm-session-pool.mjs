@@ -35,6 +35,7 @@ class CodexAppServerSlot {
     this.loadedThreads = new Set();
     this.threadSignatures = new Map();
     this.threadModels = new Map();
+    this.turnSettings = new Map();
     this.busyThreads = new Set();
     this.inFlight = 0;
     this.lastUsedAt = Date.now();
@@ -42,6 +43,10 @@ class CodexAppServerSlot {
   }
 
   _processTurnNotification(method, params) {
+    if (method === "thread/settings/updated" && this.turnSettings.has(params.threadId)) {
+      if (params.threadSettings?.effort) this.turnSettings.set(params.threadId, params.threadSettings.effort);
+      return;
+    }
     if (method === "thread/tokenUsage/updated") {
       const tu =
         params.tokenUsage?.last ||
@@ -105,9 +110,14 @@ class CodexAppServerSlot {
         turn.reject(new Error(`Codex app-server turn ended with status '${params.turn.status}'`));
       } else {
         const verifiedModel = params.turn.model || turn.actualModel || null;
+        const finished = params.turn.reasoningEffort || params.turn.effort;
+        const settings = this.turnSettings.get(turn.threadId);
+        const actualEffort = finished || settings || turn.initialEffort || null;
         turn.resolve({
           sessionId: turn.threadId,
           actualModel: verifiedModel,
+          actualEffort,
+          ...(actualEffort && { effortEvidence: finished ? "turn_completed" : settings ? "thread_settings" : "thread_start" }),
           modelVerifiedBy: verifiedModel ? "runtime_init_metadata" : "cli_flag",
           response: turn.messages.at(-1) || "",
           cacheUsage,
@@ -277,18 +287,22 @@ class CodexAppServerSlot {
 
       let threadId = targetSessionId;
       let reportedModel = null;
+      let initialEffort = null;
       try {
         if (!threadId) {
           const started = await this._rpc("thread/start", {
             ...(model ? { model } : {}),
             cwd: cwd || this.cwd || process.cwd(),
-            config: appServerConfig || {},
+            config: { ...appServerConfig, ...(effort && { model_reasoning_effort: effort }) },
             sandbox: sandbox || "workspace-write",
             approvalPolicy: "never",
             allowProviderModelFallback: false,
           });
           threadId = started?.thread?.id || started?.threadId;
           reportedModel = started?.model || started?.thread?.model || null;
+          // thread/resume may report the previous turn's settings. Only a
+          // newly-created thread's initial value describes this first turn.
+          initialEffort = started?.reasoningEffort || null;
           if (!threadId) throw new Error("Codex app-server thread/start omitted thread.id");
           this.loadedThreads.add(threadId);
           this.threadSignatures.set(threadId, desiredSig);
@@ -303,7 +317,7 @@ class CodexAppServerSlot {
             threadId,
             ...(model ? { model } : {}),
             cwd: cwd || this.cwd || process.cwd(),
-            config: appServerConfig || {},
+            config: { ...appServerConfig, ...(effort && { model_reasoning_effort: effort }) },
             sandbox: sandbox || "workspace-write",
             approvalPolicy: "never",
           });
@@ -330,6 +344,7 @@ class CodexAppServerSlot {
         rejectTurn = rej;
       });
 
+      this.turnSettings.set(threadId, null);
       const turnStartResp = await this._rpc("turn/start", {
         threadId,
         ...(model ? { model } : {}),
@@ -350,6 +365,7 @@ class CodexAppServerSlot {
         threadId,
         requestedModel: model,
         actualModel: reportedModel,
+        initialEffort,
         lastTokenUsage: null,
         messages: [],
         resolve: (v) => {
@@ -371,6 +387,7 @@ class CodexAppServerSlot {
     } finally {
       if (lockedThreadId) {
         this.busyThreads.delete(lockedThreadId);
+        this.turnSettings.delete(lockedThreadId);
       }
       this.inFlight = Math.max(0, this.inFlight - 1);
       this.lastUsedAt = Date.now();
@@ -729,7 +746,9 @@ export class WarmSessionPool {
     }
 
     if (agent === "claude-code" || agent === "antigravity") {
-      const pHash = hashPrefix({ agent, cwd, model, effort, prefixContract });
+      // Diagnostic fields like reason and cache hits do not change worker arguments.
+      const { effortRouting: _routing, ...effectivePrefix } = prefixContract;
+      const pHash = hashPrefix({ agent, cwd, model, effort, prefixContract: effectivePrefix });
       let targetSessionId = sessionId || null;
       const existingKey = targetSessionId ? `${agent}:${targetSessionId}` : null;
       let slot = existingKey ? this.streamSlots.get(existingKey) : null;

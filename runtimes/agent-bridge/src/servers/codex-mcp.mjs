@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import process from "node:process";
 import { McpStdioServer, detectCallerAgent } from "../core/mcp-server.mjs";
 import { BridgeDatabase } from "../core/bridge-db.mjs";
+import { childPrompt, isEffortOverride, resolveDispatchEffort } from "../core/dispatch-effort.mjs";
 import { registerBridgeTools, READ_ONLY_ANNOTATIONS } from "../core/bridge-tools.mjs";
 import {
   resolveBinary,
@@ -37,6 +38,7 @@ server.executionAdmission = {
   admit: () => bridgeDb.admitExecution(),
 };
 const defaultCaller = detectCallerAgent(process.env, "antigravity");
+const effortLevels = ["low", "medium", "high", "xhigh", "max", "ultra"];
 
 function isBlindIsolatedTask(taskRecord, execution = null) {
   if (execution?.independentPacket) return true;
@@ -45,6 +47,12 @@ function isBlindIsolatedTask(taskRecord, execution = null) {
     taskRecord.metadata?.isolationProfile === "blind" ||
     ["blind_review", "blind_analysis"].includes(taskRecord.metadata?.taskKind) ||
     Boolean(taskRecord.metadata?.workRunBinding?.independent)
+  );
+}
+
+function withoutRoutingOverrides(configOverrides, model) {
+  return (configOverrides || []).filter(value =>
+    !isEffortOverride(value) && (!model || !/^\s*(["']?)model\1\s*=/.test(value))
   );
 }
 
@@ -118,7 +126,7 @@ server.registerTool(
           items: { type: "string" },
           description: "Optional file paths of images to attach (`-i`).",
         },
-        effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"], description: "Reasoning effort for this invocation." },
+        effort: { type: "string", enum: effortLevels, description: "Reasoning effort for this invocation." },
         configOverrides: {
           type: "array",
           items: { type: "string" },
@@ -139,16 +147,15 @@ server.registerTool(
   },
   async (args) => {
     const codexBin = resolveBinary("codex", "CODEX_BIN");
-    if (args.effort && args.configOverrides?.some(value => /^\s*model_reasoning_effort\s*=/.test(value))) throw new Error("effort conflicts with model_reasoning_effort in configOverrides");
     const original = args.taskId ? bridgeDb.getTaskById(args.taskId) : null;
     const execution = captureWorkRunExecution(bridgeDb.engine, original, "codex-cli");
     const cwd = args.cwd || original?.cwd || process.cwd();
-    const effectiveModel = args.model || args.requiredModel || original?.required_model || null;
+    const requestedModel = args.model || args.requiredModel || null;
     const requiredModel = args.requiredModel || args.model || null;
     const customAliases = bridgeDb.getCollaboratorPolicy(cwd)?.modelAliases || null;
     if (args.requiredModel && args.model && !verifyModelMatch(args.requiredModel, args.model, "cli_flag", { customAliases }).ok) throw new Error("Requested model conflicts with requiredModel");
 
-    const taskRecord = bridgeDb.createTask({
+    const taskSpec = {
       taskId: args.taskId || null,
       fromAgent: defaultCaller,
       assignedTo: "codex",
@@ -157,26 +164,48 @@ server.registerTool(
       cwd: args.cwd || original?.cwd || cwd,
       permissions: original?.permissions || {},
       requiredModel,
-      metadata: { mode: "cli_exec", model: effectiveModel },
-    });
+      metadata: { mode: "cli_exec", model: requestedModel || original?.required_model || null },
+    };
+    const existingTask = original ? bridgeDb.createTask(taskSpec) : null;
 
-    const readiness = checkExecutionReadiness(taskRecord, "codex-cli", cwd);
-    if (!readiness.ok) return bridgeDb.engine.recordDispatchFailure(readiness.taskId, readiness);
+    const readiness = checkExecutionReadiness(existingTask, "codex-cli", cwd);
+    if (!readiness.ok) {
+      const failedTask = existingTask || bridgeDb.createTask(taskSpec);
+      return bridgeDb.engine.recordDispatchFailure(failedTask.id, readiness);
+    }
     if (readiness.deliveryMode !== "direct" && args.sandbox && args.sandbox !== "read-only") throw new Error("Sandbox conflicts with the task delivery mode");
 
+    if (codexBin && args.reuseWarmSession && isBlindIsolatedTask(existingTask, execution)) {
+      throw new Error("Warm session reuse is prohibited on blind-isolated or independent tasks.");
+    }
+    const boundSessionId = existingTask?.bound_conversation_id;
+    const sameTaskResume = Boolean(boundSessionId && (!args.sessionId || args.sessionId === boundSessionId));
+    const savedPrefix = sameTaskResume ? existingTask.metadata?.sessionPrefixContract?.codex : null;
+    const prefix = savedPrefix && (!savedPrefix.sessionId || savedPrefix.sessionId === boundSessionId) ? savedPrefix : null;
+    const effortRouting = await resolveDispatchEffort({
+      bridgeDb, target: "codex", model: requestedModel, cwd, args: { ...args, ...execution?.workRun }, task: existingTask,
+      action: sameTaskResume ? "resume" : "exec", prompt: args.prompt, prefix,
+    });
+    bridgeDb.admitExecution();
+    const effectiveModel = requestedModel || effortRouting.model || existingTask?.required_model || null;
+    const taskRecord = existingTask || bridgeDb.createTask({
+      ...taskSpec,
+      metadata: {
+        ...taskSpec.metadata,
+        ...(!codexBin ? { requestedEffortRouting: effortRouting } : {}),
+      },
+    });
     if (!codexBin) {
       return {
         ok: false,
         queuedInBridge: true,
+        effortRouting,
+        effortApplied: false,
         taskId: taskRecord.id,
         binding: taskRecord.binding,
         error:
           "Codex CLI binary ('codex') was not found on PATH or CODEX_BIN. The task has been queued in the shared bridge for an active Codex session.",
       };
-    }
-
-    if (args.reuseWarmSession && isBlindIsolatedTask(original || taskRecord, execution)) {
-      throw new Error("Warm session reuse is prohibited on blind-isolated or independent tasks.");
     }
 
     const attemptId = `attempt-${crypto.randomUUID().slice(0, 12)}`;
@@ -206,13 +235,8 @@ server.registerTool(
       readiness.deliveryMode !== "direct"
         ? "read-only"
         : args.sandbox || existingPrefix?.sandbox || "workspace-write";
-    const effectiveEffort = args.effort ?? existingPrefix?.effort ?? null;
-    const effectiveConfigOverrides =
-      Array.isArray(args.configOverrides)
-        ? args.configOverrides
-        : Array.isArray(existingPrefix?.configOverrides)
-          ? existingPrefix.configOverrides
-          : [];
+    const effectiveEffort = effortRouting.effort;
+    const effectiveConfigOverrides = withoutRoutingOverrides(args.configOverrides ?? existingPrefix?.configOverrides, effectiveModel);
     const effectiveSkipGit =
       args.skipGitRepoCheck !== undefined
         ? args.skipGitRepoCheck
@@ -229,6 +253,7 @@ server.registerTool(
       model: effectiveModel,
       sandbox: effectiveSandbox,
       effort: effectiveEffort,
+      effortRouting,
       configOverrides: effectiveConfigOverrides,
       skipGitRepoCheck: effectiveSkipGit !== false,
       remoteUrl: effectiveRemoteUrl,
@@ -276,7 +301,7 @@ server.registerTool(
     };
 
     if (args.waitForCompletion === false && !execution) {
-      return launchDetachedCliExecution({
+      const dispatched = launchDetachedCliExecution({
         dbPath: bridgeDb.dbPath,
         agent: "codex",
         callerAgent: defaultCaller,
@@ -285,7 +310,7 @@ server.registerTool(
         command: codexBin,
         cliArgs,
         cwd,
-        stdinText: args.prompt,
+        stdinText: childPrompt(args.prompt),
         prompt: args.prompt,
         timeoutMs: args.timeoutMs || 300_000,
         tmpLastMsgFile,
@@ -295,9 +320,11 @@ server.registerTool(
         customAliases,
         completeTaskOnExit: Boolean(args.completeTaskOnExit),
         prefixContract,
+        effortRouting,
         binding: taskRecord.binding,
         cacheReuse,
       });
+      return { ...dispatched, effortRouting };
     }
 
     try {
@@ -305,7 +332,7 @@ server.registerTool(
         command: codexBin,
         args: cliArgs,
         cwd,
-        stdinText: args.prompt,
+        stdinText: childPrompt(args.prompt),
         timeoutMs: args.timeoutMs || 300_000,
       });
 
@@ -337,6 +364,8 @@ server.registerTool(
         bridgeDb.verifyAndBindTask({
           taskId: taskRecord.id,
           actualModel: reportedModel,
+          actualEffort: parsed.actualEffort,
+          effortEvidence: "cli_event",
           conversationId: effectiveSessionId,
           modelSource: parsed.modelVerifiedBy || "cli_flag",
           strictModel: false,
@@ -380,6 +409,8 @@ server.registerTool(
         return {
           ok: true,
           agent: "codex",
+          effortRouting,
+          ...(parsed.actualEffort && { actualEffort: parsed.actualEffort, effortEvidence: "cli_event" }),
           sessionId: effectiveSessionId,
           taskId: taskRecord.id,
           binding: finalTask.binding,
@@ -477,8 +508,8 @@ server.registerTool(
         },
         effort: {
           type: "string",
-          enum: ["low", "medium", "high", "xhigh", "max"],
-          description: "Optional reasoning effort; defaults to the session's initial effort.",
+          enum: effortLevels,
+          description: "Optional reasoning effort for the resumed turn.",
         },
         configOverrides: {
           type: "array",
@@ -509,7 +540,7 @@ server.registerTool(
 
     const boundTask = args.taskId ? bridgeDb.getTaskById(args.taskId) : null;
     if (args.taskId && !boundTask) throw new Error("Task not found");
-    captureWorkRunExecution(bridgeDb.engine, boundTask, "codex-cli resume");
+    const execution = captureWorkRunExecution(bridgeDb.engine, boundTask, "codex-cli resume");
     if (boundTask) {
       bridgeDb.createTask({ taskId: args.taskId, assignedTo: "codex", requiredModel: args.model, cwd: args.cwd });
       if (!boundTask.bound_conversation_id || (args.sessionId && args.sessionId !== boundTask.bound_conversation_id)) throw new Error("Resume session binding mismatch or missing identity");
@@ -531,19 +562,21 @@ server.registerTool(
       agent: "codex",
       sessionId: targetSessionId,
     });
+    const savedPrefix = boundTask ? boundTask.metadata?.sessionPrefixContract?.codex : existingPrefix;
+    const prefix = savedPrefix && (!savedPrefix.sessionId || savedPrefix.sessionId === targetSessionId) ? savedPrefix : null;
+    const effortRouting = await resolveDispatchEffort({
+      bridgeDb, target: "codex", model: args.model || null, cwd, args: { ...args, ...execution?.workRun }, task: boundTask,
+      action: "resume", prompt: args.prompt, prefix,
+    });
+    bridgeDb.admitExecution();
     const effectiveModel =
-      args.model || boundTask?.required_model || existingPrefix?.model || null;
+      args.model || effortRouting.model || boundTask?.required_model || existingPrefix?.model || null;
     const effectiveSandbox =
       readiness.deliveryMode !== "direct"
         ? "read-only"
         : args.sandbox || existingPrefix?.sandbox || null;
-    const effectiveEffort = args.effort ?? existingPrefix?.effort ?? null;
-    const effectiveConfigOverrides =
-      Array.isArray(args.configOverrides)
-        ? args.configOverrides
-        : Array.isArray(existingPrefix?.configOverrides)
-          ? existingPrefix.configOverrides
-          : [];
+    const effectiveEffort = effortRouting.effort;
+    const effectiveConfigOverrides = withoutRoutingOverrides(args.configOverrides ?? existingPrefix?.configOverrides, effectiveModel);
     const effectiveRemoteUrl =
       args.remoteUrl ||
       existingPrefix?.remoteUrl ||
@@ -579,14 +612,14 @@ server.registerTool(
         command: codexBin,
         args: cliArgs,
         cwd,
-        stdinText: args.prompt,
+        stdinText: childPrompt(args.prompt),
         timeoutMs: args.timeoutMs || 300_000,
       });
 
       const parsed = parseCodexOutput(execResult.stdout, tmpLastMsgFile);
       const effectiveSessionId = parsed.sessionId || targetSessionId;
 
-      if (execResult.ok && boundTask) bridgeDb.verifyAndBindTask({ taskId: args.taskId, actualModel: parsed.actualModel, conversationId: parsed.sessionId, modelSource: parsed.modelVerifiedBy || "runtime_missing", strictModel: false });
+      if (execResult.ok && boundTask) bridgeDb.verifyAndBindTask({ taskId: args.taskId, actualModel: parsed.actualModel, actualEffort: parsed.actualEffort, conversationId: parsed.sessionId, modelSource: parsed.modelVerifiedBy || "runtime_missing", strictModel: false });
       if (execResult.ok) {
         bridgeDb.recordSessionPrefixContract({
           taskId: args.taskId || null,
@@ -596,6 +629,7 @@ server.registerTool(
             model: effectiveModel,
             sandbox: effectiveSandbox,
             effort: effectiveEffort,
+            effortRouting,
             configOverrides: effectiveConfigOverrides,
             skipGitRepoCheck: effectiveSkipGit !== false,
             remoteUrl: effectiveRemoteUrl,
@@ -614,6 +648,8 @@ server.registerTool(
       return {
         ok: execResult.ok,
         agent: "codex",
+        effortRouting,
+        ...(parsed.actualEffort && { actualEffort: parsed.actualEffort, effortEvidence: "cli_event" }),
         sessionId: effectiveSessionId,
         actualModel: parsed.actualModel || null,
         response: parsed.response,
@@ -660,6 +696,7 @@ server.registerTool(
           type: "string",
           description: "Optional model override.",
         },
+        effort: { type: "string", enum: effortLevels, description: "Reasoning effort for the forked turn." },
         timeoutMs: {
           type: "number",
           description: "Timeout in milliseconds (default: 300000).",
@@ -675,6 +712,12 @@ server.registerTool(
     }
 
     const cwd = args.cwd || process.cwd();
+    const effortRouting = await resolveDispatchEffort({
+      bridgeDb, target: "codex", model: args.model || null, cwd, args, task: null,
+      action: "fork", prompt: args.prompt, prefix: null,
+    });
+    bridgeDb.admitExecution();
+    const effectiveModel = args.model || effortRouting.model || null;
     const tmpLastMsgFile = path.join(
       os.tmpdir(),
       `codex-fork-msg-${crypto.randomUUID()}.txt`
@@ -688,8 +731,11 @@ server.registerTool(
       tmpLastMsgFile,
       "--skip-git-repo-check",
     ];
-    if (args.model) {
-      cliArgs.push("-m", args.model);
+    if (effectiveModel) {
+      cliArgs.push("-m", effectiveModel);
+    }
+    if (effortRouting.effort) {
+      cliArgs.push("-c", `model_reasoning_effort=${JSON.stringify(effortRouting.effort)}`);
     }
     cliArgs.push(args.sessionId, "-");
 
@@ -698,7 +744,7 @@ server.registerTool(
         command: codexBin,
         args: cliArgs,
         cwd,
-        stdinText: args.prompt,
+        stdinText: childPrompt(args.prompt),
         timeoutMs: args.timeoutMs || 300_000,
       });
 
@@ -716,6 +762,7 @@ server.registerTool(
 
       return {
         ok: execResult.ok,
+        effortRouting,
         forkedFrom: args.sessionId,
         sessionId: parsed.sessionId,
         actualModel: parsed.actualModel || null,
@@ -770,6 +817,8 @@ server.registerTool(
           type: "string",
           description: "Repository working directory.",
         },
+        model: { type: "string", description: "Optional review model override." },
+        effort: { type: "string", enum: effortLevels, description: "Reasoning effort for the review." },
         timeoutMs: {
           type: "number",
           description: "Timeout in milliseconds (default: 300000).",
@@ -783,7 +832,24 @@ server.registerTool(
       throw new Error("Codex CLI binary ('codex') not found.");
     }
 
+    const cwd = args.cwd || process.cwd();
+    const reviewTarget = args.commitSha ? ` commit ${args.commitSha}`
+      : args.baseBranch ? ` changes against ${args.baseBranch}`
+      : args.uncommitted ? " uncommitted changes" : " the requested changes";
+    const prompt = [`Review${reviewTarget}.`, args.prompt].filter(Boolean).join("\n\n");
+    const effortRouting = await resolveDispatchEffort({
+      bridgeDb, target: "codex", model: args.model || null, cwd, args, task: null,
+      action: "review", prompt, prefix: null,
+    });
+    bridgeDb.admitExecution();
+    const effectiveModel = args.model || effortRouting.model || null;
     const cliArgs = ["review"];
+    if (effectiveModel) {
+      cliArgs.push("-c", `review_model=${JSON.stringify(effectiveModel)}`);
+    }
+    if (effortRouting.effort) {
+      cliArgs.push("-c", `model_reasoning_effort=${JSON.stringify(effortRouting.effort)}`);
+    }
     if (args.uncommitted) {
       cliArgs.push("--uncommitted");
     }
@@ -803,14 +869,15 @@ server.registerTool(
     const execResult = await runCommand({
       command: codexBin,
       args: cliArgs,
-      cwd: args.cwd || process.cwd(),
-      stdinText: args.prompt || undefined,
+      cwd,
+      stdinText: childPrompt(args.prompt) || undefined,
       timeoutMs: args.timeoutMs || 300_000,
     });
 
     return {
       ok: execResult.ok,
       agent: "codex",
+      effortRouting,
       reviewOutput: execResult.stdout,
       exitCode: execResult.exitCode,
       durationMs: execResult.durationMs,

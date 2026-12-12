@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { taskInWorkspace } from "../domain/model.mjs";
 import { deliveryState } from "../core/wakeup-policy.mjs";
 import {
   DEFAULT_EXTERNAL_CHANNEL_CHECK_MS,
@@ -50,22 +51,11 @@ function readNeedsReviewRecordIds(projectRoot) {
       .all();
     if (tables.length === 0) return new Set();
     const cols = memDb.prepare(`PRAGMA table_info(records)`).all();
-    const hasStatus = cols.some((c) => c.name === "status");
-    const hasReviewState = cols.some((c) => c.name === "review_state");
     const ids = new Set();
-    if (hasStatus) {
-      for (const r of memDb
-        .prepare(`SELECT id FROM records WHERE status = 'needs_review'`)
-        .all()) {
-        if (r?.id) ids.add(String(r.id));
-      }
-    }
-    if (hasReviewState) {
-      for (const r of memDb
-        .prepare(`SELECT id FROM records WHERE review_state = 'needs_review'`)
-        .all()) {
-        if (r?.id) ids.add(String(r.id));
-      }
+    for (const name of ["state", "status", "review_state"]) {
+      if (!cols.some(column => column.name === name)) continue;
+      const rows = memDb.prepare(`SELECT id FROM records WHERE ${name} IN ('needs_review','withdrawn','superseded')`).all();
+      for (const row of rows) ids.add(String(row.id));
     }
     return ids;
   } catch {
@@ -372,7 +362,8 @@ export class WatchdogService {
         nowIso,
       });
       const staleEvidenceAlerts = detectNeedsReviewEvidenceUsage(
-        tasks,
+        effectiveProjectRoot && needsReviewIds == null
+          ? tasks.filter(task => taskInWorkspace(task.cwd, effectiveProjectRoot)) : tasks,
         flaggedRecordIds,
         { nowIso }
       );

@@ -6,7 +6,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { isCollaborationCommand } from "../src/domain/collaboration-playbook.mjs";
+import { isCollaborationCommand, prepareCollaboration } from "../src/domain/collaboration-playbook.mjs";
 
 const clients = ["codex", "claude-code", "antigravity"];
 const collaborationActions = ["open", "plan", "approve", "start", "bind", "resume", "status", "brief"];
@@ -32,6 +32,7 @@ const help = `Usage: collaboration.mjs [--project DIR] [--bridge-db FILE] [--wor
   status TASK_ID | resume TASK_ID | brief TASK_ID STEP_ID
   plan | approve | start | dispatch | child | claim | bind | receipt | accept | board
     Supply the action's MCP arguments with --json '{...}' or --json - for stdin.
+    A plan with objective and no taskId previews the workflow without creating a database.
 
 Uses the active host's inherited session and the selected project's shared
 database. Worker connections may claim, read assigned briefs/board, and
@@ -205,6 +206,12 @@ async function main() {
   const { caller, session, profile, peers } = connection(project, values.worker);
   if (profile === "worker" && !workerCommands.has(command)) throw new Error(`${command} requires the lead profile`);
   const args = commandArgs(command, values, positional, project);
+  if (command === "plan" && args.taskId === undefined && !values["bridge-db"]) {
+    const { objective, mode, specification } = args;
+    const preview = prepareCollaboration({ objective, mode, specification });
+    process.stdout.write(JSON.stringify({ ok: true, ...preview }, null, 2) + "\n");
+    return;
+  }
   if (profile === "worker" && command === "board" && !workerBoardActions.has(args.action)) {
     throw new Error("Board administration requires the lead profile");
   }

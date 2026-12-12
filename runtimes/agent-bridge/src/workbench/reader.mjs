@@ -3,8 +3,10 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { attentionStage } from '../domain/model.mjs';
 import { attentionCard } from '../domain/cards.mjs';
+import { prepareCollaborationDraft, resolveCollaborationDraft } from '../domain/collaboration-approval.mjs';
+import { collaborationNextAction } from '../domain/collaboration-next.mjs';
 import { defaultTaskThreadId } from '../domain/intake.mjs';
-import { prepareCollaboration } from '../domain/collaboration-playbook.mjs';
+import { validHostReceipt, workRunStepWakeup } from '../domain/member-transport.mjs';
 
 export const BRIDGE_FILE = '.agent-bridge/bridge.sqlite';
 export const MEMORY_FILE = '.research-memory/memory.sqlite3';
@@ -64,6 +66,9 @@ export function normalizeTask(row) {
     phase: row.phase, phaseLabel: row.phase_label, createdAt: row.created_at, updatedAt: row.updated_at,
     completedAt: row.completed_at, requiredModel: row.required_model, actualModel: row.actual_model,
     modelSource, requiredConversationId: row.required_conversation_id, boundConversationId: row.bound_conversation_id,
+    selectedEffort: metadata.effortRouting?.effort || metadata.effort || metadata.dispatchSelection?.selectedEffort || null,
+    effortSource: metadata.effortRouting?.source || metadata.dispatchSelection?.effortSource || null,
+    actualEffort: metadata.executionObserved?.effortEvidence ? metadata.executionObserved.actualEffort : null,
     deliveryVersion: row.delivery_version, readRoots: permissions.readRoots || [], writeRoots: permissions.writeRoots || [],
     isolationProfile: row.isolation_profile || metadata.isolationProfile || 'shared',
     handback: activeHandback, humanAction: activeHumanAction, stallAlert: activeStall,
@@ -73,22 +78,66 @@ export function normalizeTask(row) {
   };
 }
 
-export function collaborationSummary(task, { intake, approval, planned, run = null } = {}) {
+function collaborationTransportState(db, task, run) {
+  const paused = tableExists(db, 'bridge_control') && Boolean(db.prepare('SELECT paused FROM bridge_control WHERE id=1').get()?.paused);
+  const ready = run.steps.filter(step => step.status === 'ready');
+  if (paused || !ready.length || run.status === 'completed' || run.status === 'awaiting_acceptance') return { paused };
+
+  const getTask = db.prepare(`SELECT id, assigned_to, bound_conversation_id, required_conversation_id, session_id,
+    json_extract(metadata_json, '$.workflow.owner.conversationId') AS owner_session,
+    json_extract(metadata_json, '$.workRunBinding') AS binding
+    FROM tasks WHERE id=? AND cwd=?`);
+  const getTaskEvent = db.prepare('SELECT 1 FROM bridge_task_events WHERE event_id=?');
+  const getRoute = tableExists(db, 'wakeup_routes') && db.prepare(`SELECT to_agent, target_session_id, driver,
+    enabled, consecutive_failures, model, effort FROM wakeup_routes WHERE task_id=? AND to_agent=?`);
+  const hasMemberMessages = tableExists(db, 'member_messages');
+  const queryNotices = hasMemberMessages && db.prepare(`SELECT m.id, m.consumed_at, m.wakeup_status, m.delivery_attempts,
+    CASE WHEN json_valid(m.wakeup_receipt_json) THEN m.wakeup_receipt_json END AS wakeup_receipt_json,
+    m.wakeup_delivered_at
+    FROM member_messages mm JOIN messages m ON m.id=mm.message_id
+    WHERE mm.run_id=? AND m.to_agent=? AND mm.to_session_id=? AND (m.task_id=? OR mm.root_task_id=?)
+      AND json_extract(m.metadata_json, '$.workRunNotice')=1
+    ORDER BY m.seq ASC`);
+  const getNoticeVersion = hasMemberMessages && db.prepare(`SELECT json_extract(body_json, '$.metadata.stepId') AS stepId,
+    json_extract(body_json, '$.metadata.stepVersion') AS stepVersion FROM member_messages WHERE message_id=?`);
+
+  // Give the shared classifier only binding and delivery fields from the query-only connection.
+  const transport = {
+    getControlState: () => ({ paused }),
+    validHostReceipt,
+    repos: {
+      getTask: id => {
+        const row = getTask.get(id, task.cwd);
+        if (!row) return null;
+        const { owner_session, binding, ...taskRow } = row;
+        return { ...taskRow, metadata: { workflow: { owner: { conversationId: owner_session } }, workRunBinding: parseJSON(binding, null) } };
+      },
+      getTaskEvent: id => getTaskEvent.get(id),
+      getRoute: (id, agent) => getRoute ? getRoute.get(id, agent) : null,
+      queryMessages: ({ taskId, runId, actorAgent, actorSessionId }) => queryNotices
+        ? queryNotices.all(runId, actorAgent, actorSessionId, taskId, taskId).map(({ wakeup_receipt_json, ...notice }) => ({
+          ...notice, metadata: { workRunNotice: true }, wakeup_receipt: parseJSON(wakeup_receipt_json, null),
+        })) : [],
+      getMemberMessage: id => ({ body: { metadata: getNoticeVersion.get(id) } }),
+    },
+  };
+  const resumeStepIds = ready.filter(step => workRunStepWakeup(transport, task, run, step)?.state === 'needs_host_resume')
+    .map(step => step.stepId);
+  return { paused, resumeStepIds };
+}
+
+export function collaborationSummary(task, { intake, planned, run = null, transportState } = {}) {
   if (!intake && !run?.collaboration) return null;
   const current = run?.collaboration;
+  const brief = current?.brief ?? (planned?.state === 'ready' ? planned.plan?.collaboration?.brief : null);
+  const approval = brief?.type && ['confirmed', 'existing_authorization'].includes(brief.type) ? brief : null;
   const leadBound = Boolean(run?.leadSessionId || intake?.leadSessionId);
   const mode = current?.mode ?? planned?.mode ?? intake.mode;
   const strategy = current?.requestedStrategy ?? planned?.plan?.collaboration?.requestedStrategy ?? intake.requestedStrategy;
   let phase = run?.status ?? (leadBound ? planned?.state ?? "needs_plan" : "awaiting_lead");
-  let next = { action: phase === "awaiting_lead" ? "claim_lead" : planned?.nextAction?.action ?? "author_plan" };
-  if (run) {
-    if (run.status === "completed") next = { action: "report" };
-    else if (run.status === "awaiting_acceptance") next = { action: "accept_or_revise" };
-    else if (run.readySteps?.includes(current.finalStepId)) next = { action: "final_check" };
-    else if (run.bindingNeededSteps?.length) next = { action: "provision_members", stepIds: run.bindingNeededSteps };
-    else if (run.readySteps?.length) next = { action: "continue_workers", stepIds: run.readySteps };
-    else next = { action: "inspect_dependencies" };
-  }
+  let next = phase === "awaiting_lead" ? { action: "claim_lead" } : planned?.nextAction ?? { action: "author_plan" };
+  if (phase === 'ready' && approval) phase = 'prepared';
+  if (run) next = collaborationNextAction(task, run, transportState);
   if (["failed", "cancelled", "completed"].includes(task.status) && !run) {
     phase = task.status;
     next = { action: "report" };
@@ -97,7 +146,7 @@ export function collaborationSummary(task, { intake, approval, planned, run = nu
     taskId: run?.taskId ?? task.id, mode, route: current?.route ?? planned?.route ?? null,
     phase, next, leadAgent: run?.leadAgent ?? task.from_agent ?? task.fromAgent, leadBound,
     strategy, approval: approval ? { type: approval.type, sourceRefs: approval.sourceRefs, successCriteria: approval.successCriteria } : null,
-    constraints: current?.brief.constraints ?? planned?.planningBrief?.constraints ?? intake?.constraints ?? [],
+    constraints: brief?.constraints ?? planned?.planningBrief?.constraints ?? intake?.constraints ?? [],
     attached: current?.brief.attachmentRefs ?? approval?.attachmentRefs ?? [],
     scope: intake?.permissions ?? current?.brief.scope?.permissions ?? {},
     memberCount: run?.members.length ?? 0,
@@ -181,7 +230,9 @@ export function computeAttentionItems({ tasks = [], routesByTaskId = new Map(), 
 
   for (const t of tasks) {
     if (['completed', 'cancelled'].includes(t.status)) continue;
-    const meta = t.metadata || parseJSON(t.metadata_json, {});
+    const meta = { ...(t.metadata || parseJSON(t.metadata_json, {})) };
+    const workflow = meta.workflow ?? t.workflow;
+    const protocolV2 = Boolean(workflow) || (meta.protocolVersion ?? t.protocolVersion) === 2;
     if (t.handback && !meta.handback) meta.handback = t.handback;
     if (t.humanAction && !meta.humanAction) meta.humanAction = t.humanAction;
     if (t.stallAlert && !meta.stallAlert) meta.stallAlert = t.stallAlert;
@@ -212,7 +263,22 @@ export function computeAttentionItems({ tasks = [], routesByTaskId = new Map(), 
 
     const taskDecisions = rawDecisions.filter(d => d.target_task_id === t.id && d.outcome === 'would_dispatch');
     const stage = attentionStage(rawTask, rawRoute, null, { pendingDecisions: taskDecisions, queuedEffects });
-    if (!ATTENTION_PRIORITY[stage]) continue;
+    for (const [decisionId, decision] of Object.entries(workflow?.decisions ?? {})) {
+      if (decision?.status !== 'open') continue;
+      items.push(attentionCard({
+        id: `attn_workflow_dec_${JSON.stringify([t.id, decisionId])}`,
+        stage: 'person/answer',
+        taskId: t.id,
+        threadId: rawRoute?.thread_id || defaultTaskThreadId(rawTask),
+        decisionId,
+        title: rawTask.title,
+        reasonCode: 'decision_required',
+        detail: decision.question,
+        actions: ['answer_decision'],
+        createdAt: decision.createdAt || rawTask.updated_at,
+      }));
+    }
+    if (!ATTENTION_PRIORITY[stage] || (protocolV2 && stage === 'person/answer')) continue;
 
     if (stage === 'observe/would_dispatch' && taskDecisions[0]) {
       const d = taskDecisions[0];
@@ -279,7 +345,7 @@ export function computeAttentionItems({ tasks = [], routesByTaskId = new Map(), 
       reasonCode,
       detail,
       humanAction,
-      actions,
+      actions: protocolV2 ? actions.filter(action => action !== 'answer_and_resume') : actions,
       createdAt: hb?.createdAt || rawTask.updated_at,
     }));
   }
@@ -418,7 +484,7 @@ export class ProjectReader {
       let root = raw;
       if (!workRun && raw.metadata.workRunBinding) {
         const binding = raw.metadata.workRunBinding;
-        const parent = db.prepare('SELECT id, status, from_agent, metadata_json FROM tasks WHERE id = ? AND cwd = ?').get(binding.taskId, raw.cwd);
+        const parent = db.prepare('SELECT id, status, from_agent, metadata_json, cwd FROM tasks WHERE id = ? AND cwd = ?').get(binding.taskId, raw.cwd);
         const parentRun = parseJSON(parent?.metadata_json)?.workRun;
         if (parentRun && parentRun.runId === binding.runId) {
           workRun = parentRun;
@@ -448,20 +514,24 @@ export class ProjectReader {
       task.requestedWorkMode = workRun?.requestedMode ?? null;
       let collaboration = null;
       if (tableExists(db, 'bridge_task_events')) {
-        const latest = kind => parseJSON(db.prepare('SELECT result_json FROM bridge_task_events WHERE task_id=? AND kind=? ORDER BY seq DESC LIMIT 1').get(root.id, kind)?.result_json, null);
-        const original = latest('collaboration_intake');
+        const latest = db.prepare('SELECT seq, result_json, payload_json FROM bridge_task_events WHERE task_id=? AND kind=? ORDER BY seq DESC LIMIT 1');
+        const original = parseJSON(latest.get(root.id, 'collaboration_intake')?.result_json, null);
         if (original || workRun?.collaboration) {
-          const intake = original ? { ...original, ...latest('collaboration_lead_claim') } : null;
-          const approval = latest('collaboration_approve');
-          const planned = latest('collaboration_plan') ?? (!workRun && intake ? prepareCollaboration({ objective: intake.originalPrompt, mode: intake.mode }) : null);
-          collaboration = collaborationSummary(root, { intake, approval, planned, run: workRun });
+          const intake = original ? { ...original, ...parseJSON(latest.get(root.id, 'collaboration_lead_claim')?.result_json, null) } : null;
+          let planned = null;
+          if (!workRun && intake) {
+            const latestDraftEvent = kind => {
+              const row = latest.get(root.id, kind);
+              return row && { seq: row.seq, result: parseJSON(row.result_json, null), payload: parseJSON(row.payload_json, null) };
+            };
+            const saved = resolveCollaborationDraft(intake, latestDraftEvent('collaboration_plan'), latestDraftEvent('collaboration_approve'));
+            planned = prepareCollaborationDraft(root, saved.intake, saved.specification, saved.approval);
+          }
+          const transportState = workRun?.collaboration ? collaborationTransportState(db, root, workRun) : undefined;
+          collaboration = collaborationSummary(root, { intake, planned, run: workRun, transportState });
           if (collaboration.phase === 'awaiting_lead') {
             const capability = db.prepare("SELECT payload_json FROM bridge_task_events WHERE task_id=? AND kind='collaboration_adoption_capability' ORDER BY seq DESC LIMIT 1").get(root.id);
             collaboration.claimKey = parseJSON(capability?.payload_json, null)?.claimKey ?? null;
-          }
-          if (approval && collaboration.phase === 'needs_approval' && approval.contractVersion === raw.metadata.workflow?.contract.version) {
-            collaboration.phase = 'prepared';
-            collaboration.next = { action: 'bind_and_start' };
           }
         }
       }
@@ -599,7 +669,14 @@ export class ProjectReader {
             const routes = tableExists(db, 'wakeup_routes') ? db.prepare('SELECT * FROM wakeup_routes').all() : [];
             data.slots = { maxWorkers, humanReservedSlots: 1, inFlightRoutes: routes.filter(r => Number(r.in_flight) === 1).length };
 
-            const activeTasks = db.prepare(`SELECT ${SPECS.tasks.select} FROM tasks WHERE status NOT IN ('completed','cancelled') ORDER BY updated_at DESC LIMIT 200`).all();
+            const activeTasks = db.prepare(`SELECT ${SPECS.tasks.select} FROM tasks
+              WHERE status NOT IN ('completed','cancelled') AND (
+                id IN (SELECT id FROM tasks WHERE status NOT IN ('completed','cancelled') ORDER BY updated_at DESC LIMIT 200)
+                OR EXISTS (
+                  SELECT 1 FROM json_each(CASE WHEN json_valid(metadata_json) THEN metadata_json END, '$.workflow.decisions')
+                  WHERE type='object' AND json_extract(value, '$.status')='open'
+                )
+              ) ORDER BY updated_at DESC`).all();
             const pendingDecisions = tableExists(db, 'router_decisions') ? db.prepare("SELECT * FROM router_decisions WHERE outcome = 'would_dispatch' ORDER BY seq DESC LIMIT 50").all() : [];
             data.attention = computeAttentionItems({
               tasks: activeTasks,

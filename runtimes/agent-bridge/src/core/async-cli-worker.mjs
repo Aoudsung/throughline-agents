@@ -32,6 +32,7 @@ export function parseCodexOutput(stdout, lastMessageFile = null) {
   const { events, rawLines } = parseJsonLines(stdout);
   let sessionId = null;
   let actualModel = null;
+  let actualEffort = null;
   let modelVerifiedBy = null;
   let cacheUsage = null;
   const agentMessages = [];
@@ -49,6 +50,10 @@ export function parseCodexOutput(stdout, lastMessageFile = null) {
     if (!actualModel && (ev.model || ev.model_id || ev.modelId)) {
       actualModel = ev.model || ev.model_id || ev.modelId;
       modelVerifiedBy = "runtime_init_metadata";
+    }
+    if (["turn.started","turn.completed","thread.settings.updated"].includes(ev.type)) {
+      const reported = ev.reasoning_effort || ev.reasoningEffort || ev.thread_settings?.effort;
+      if (typeof reported === "string" && reported) actualEffort = reported;
     }
     if (ev.usage && typeof ev.usage === "object") {
       const u = ev.usage;
@@ -95,6 +100,7 @@ export function parseCodexOutput(stdout, lastMessageFile = null) {
     sessionId,
     actualModel,
     modelVerifiedBy,
+    actualEffort,
     response: lastMessage,
     eventCount: events.length,
     cacheUsage,
@@ -236,6 +242,7 @@ async function runDetachedSpec(specPath) {
     let sessionId = spec.resumeSessionId || null;
     let actualModel = null;
     let modelSource = "cli_flag";
+    let reportedEffort = null;
     let responseText = "";
     let cacheUsage = null;
     let errorMessage = null;
@@ -245,6 +252,7 @@ async function runDetachedSpec(specPath) {
       sessionId = parsed.sessionId || sessionId;
       actualModel = parsed.actualModel || null;
       modelSource = parsed.modelVerifiedBy || "cli_flag";
+      reportedEffort = parsed.actualEffort || null;
       responseText = parsed.response || "";
       cacheUsage = parsed.cacheUsage || null;
       ok = execResult.ok;
@@ -335,6 +343,7 @@ async function runDetachedSpec(specPath) {
       bridgeDb.verifyAndBindTask({
         taskId: spec.taskId,
         actualModel,
+        actualEffort: reportedEffort,
         conversationId: sessionId,
         modelSource,
         strictModel: false,

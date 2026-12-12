@@ -1314,3 +1314,14 @@ test("17. Preflight command guards, Agy deny rules, and GPU free-VRAM placement"
   assert.equal(placement.schedulable, true);
   assert.equal(placement.selectedGpu.index, 2);
 });
+
+test("two repeats of the same evidence pointer do not keep a discussion alive", async () => {
+  const { detectZeroDeltaDiscussionSpin } = await import("../src/domain/watchdog-rules.mjs");
+  const tasks = [{id:"debate",status:"running"}];
+  const rounds = [12,"12",12].map((id,seq)=>({
+    id:"m"+seq, task_id:"debate", seq, metadata:{disputeRound:seq+1,sourceRecordIds:[id]},
+  }));
+  assert.deepEqual(detectZeroDeltaDiscussionSpin(tasks,rounds)[0].messageIds,["m1","m2"]);
+  rounds[2].metadata.sourceRecordIds.push(13);
+  assert.equal(detectZeroDeltaDiscussionSpin(tasks,rounds).length,0);
+});

@@ -3,25 +3,37 @@ name: codex-research-orchestrator
 description: Coordinate sustained research with source-backed continuation and authorized agent collaboration. Use to start or resume research, challenge a difficult result with Boost, run independent Swarm tracks, or coordinate dependent Teamwork milestones.
 license: MIT
 metadata:
-  version: "1.6.2"
+  version: "1.7.0"
 ---
 
 # Codex Research Orchestrator
 
-Keep the scientific question, evidence, and next action connected. Protect the user's research object and authorization; revise mechanisms, decisions, and candidate claims whenever evidence warrants it.
+Start from the decision the user needs. Identify the one uncertainty whose answer changes the next action. Do the cheapest authorized check that can distinguish the leading explanation from a credible alternative. Give the first usable finding early, with its limits. One owner can finish a bounded task.
 
-**Default topology disables Claude & PI Gemini:** Coordinator (`Codex` Lead, non-coding) delegates by task need (full-team participation every turn is unnecessary) across `ChatGPT Web Pro`, `Codex` (`GPT Astra` / `6.2 Sol` / `gpt-6-luna` via `default`|`explorer`), `Gemini Carbon` / `Argon` / `Neon` (**`Antigravity` channel exclusively; `target="pi"` Gemini channel is disabled**), and PI open-weight workers (`Kimi 3.1 Pro` / `DeepSeek V4.1 Flash` via `magpie`). Call `bridge_dispatch` (V2 unified `agent_bridge`) or `bridge_plan_dispatch` (using `.agent-bridge/collaborators.json`) before delegating to jointly pick model, channel, and task-scoped `Luna` effort. Mechanical constraints are enforced by runtime guards and `setup.py lint`—do **not** duplicate rule lists into `AGENTS.md`.
-- **PI Authorization Reuse & Boundary Hygiene:** Check `receipt.authorizationReuse.reusableTaskAuthorization` after `pi_exec`—pre-transport local adapter errors (`beforeGenerationTransport === true`) and `output_limit` partials (`stopReason: "length"`) reuse existing task authorization directly without re-asking user approval, and never modify global `~/.pi` SDK releases during project tasks.
+## When research changes direction
 
-Choose collaboration by the shape of the work. Keep a routine bounded task with one owner. Use **Boost** for a hard candidate that needs a fresh challenge and repair, **Swarm** for independent tracks with named ownership, and **Teamwork** for an approved goal with dependent milestones and final audit. For substantial collaboration, use `bridge_collaborate(action: "open")` with the verbatim user request, project scope, and an event ID. Use the returned task ID to plan, start, and resume. Honor explicit mode names, including Codex `$skill`, slash-prefixed messages, and client command chips passed through as text. Otherwise infer from the real work. For a combined request, use the outer mode that governs delivery, then add the inner mode to every assignment covered by the user's instruction. Read the [Lead collaboration protocol](references/work-modes.md) for planning, binding, and resuming. Load the named skills when available.
+- For a consequential unresolved choice, read [Evidence and next action](references/research-focus.md). Have the Lead extract the decision, competing predictions, matched test, affected steps and what each outcome changes. Keep this in an optional question record with `probe` when persistence helps. Do not ask users to fill a form.
+- Use fresh analysis only where an alternative prediction or a counterexample can change the outcome. Freeze the first reading on permitted primary material before sharing the candidate. If the predictions coincide, change the observation or end the debate.
+- On new evidence or resumption, use `research_memory(action="focus")` or the installed `scripts/research_setup.py focus --project .` with the setup Python. Treat `state.md` as a snapshot. Verify scope, controls and source versions. Record the observed result once and the decision it supports. Distinguish invalid tests from inconclusive results. State what was ruled out and what would reopen it.
+- Before dispatch and acceptance, hold affected work, revise invalidated steps through the board and resume the responsible members. Keep unrelated work moving. Tell the user which judgment changed, the evidence, what stops or continues, and the next action. Surface only decisions that require their authority.
 
-## Non-Negotiable Architecture Rules
+## Choose the smallest useful collaboration
+
+Honor explicit modes and nested requests. Use **Boost** for a specific challenge and repair, **Swarm** for independently useful outputs, and **Teamwork** for dependent milestones. For evidence-dependent research milestones use `specification.route="research"` with the updated runtime. The Lead checks the plan at approval. One independent test per milestone and a final audit cover distinct risks. Keep explicit comparison and formal proof requirements intact.
+
+For substantial collaboration, open the verbatim request with `bridge_collaborate` and reuse the task ID. On the matching runtime set `specification.requireChecks: true` and record tests and observations with the work. Read the named skill for the selected mode. Read [Lead collaboration protocol](references/work-modes.md) when planning or recovering. The Lead handles binding and follow-up. Use the project-approved model catalog and `bridge_dispatch` or legacy `bridge_plan_dispatch` for task-scoped routing. Keep Gemini on Antigravity only, PI for authorized open-weight models and Claude disabled unless enabled. See [routing and isolation](references/collaboration.md).
+
+## Project records and execution
 
 1. **Lazy Phase Loading (<=1–2 Reference Cards per Turn):** Read `SKILL.md` and only the 1–2 reference files needed for your active phase.
 2. **SQLite Single-Write Authority:** `controls.md` holds immutable constraints & lint switches. `.research-memory/memory.sqlite3` (`research_record`) is the single runtime ledger for claims, evidence, decisions, evaluations, and compact tombstones (`<=40` words). Write **once** per milestone—never double-write flat `research-log.md` / `open-questions.md` or turn-by-turn `state.md`. Export `state.md` only at user briefings, pause, or delivery.
 3. **Zero-Copy Context Assembly & Lint-First Gates:** Call `research_context(query, profile, recipient_profile, role, stance)` instead of re-typing constraints. Run `research_setup.py lint` rather than appending defensive prohibition prose into docs.
 4. **Tiered Tool Profiles:** Prefer V2 unified `agent_bridge` (`compact`: 5 compound tools `bridge_dispatch`/`bridge_collaborate`/`bridge_inbox`/`bridge_deliver`/`bridge_status`, workers auto-isolated to `blind`/`standard_worker`/`patch_worker`); in legacy multi-peer mode use `lead`, `worker`, and `exec_only`. Ready work resumes in the actual host-bound session. A reader uses only the assigned step's brief, permitted board channels, and evidence references.
-5. **Finish-and-Exit, Zero Busy-Wait:** Never spin on shell `sleep`, `bridge_poll_updates` loops, or long idle waits. Bind reactive wakeup (or check Web `Pro` every 15 min via `Luna` at `low` effort) and end the turn.
+5. **Finish-and-Exit, Zero Busy-Wait:** Never spin on shell `sleep`, `bridge_poll_updates` loops, or long idle waits. Verify the next actor can resume. If the host must restore a member, follow up on the bound session in this turn. Leave an explicit continuation when genuinely waiting.
+
+## Child assignments
+
+Use the same Bridge run for the short mode name and its `codex_` alias. Provide each member's objective, scope and chosen model. Follow [the shared dispatch protocol](references/work-modes.md#每位成员单独选档) for `plan.spawnArgs` and `planId`. Leave effort unset for Luna unless the user or a fixed role already chose it. The parent’s `@auto` applies only to the current main turn.
 
 ## Task Scope & Role Routing
 
@@ -45,7 +57,7 @@ Determine task type (Original research / Reproduction / Survey / Bounded support
 - **Authority:** Verbatim user constraints (`controls.md` / `charter.md`) change only on user instruction. Decisions change when evidence warrants. Candidate claims track status (`conjecture | derived | supported | refuted`) and refutation criteria. Never shrink the research object for convenience.
 - **Construction & Endogenous Loop:**
   1. *Ground & complete before formal runs:* Inspect real benchmarks and baselines before building machinery. Finish core method + baseline implementations together before launching unified formal suites.
-  2. *Endogenous first principles:* Derive representation, operator, and update from one invariant relationship; reject fallback wrappers, heuristic gates, staged releases, calibration layers, or synthetic/toy stand-ins (enforced at task intake).
+  2. *For original mechanism design:* Derive representation, operator, and update from one invariant relationship; reject fallback wrappers, heuristic gates, staged releases, calibration layers, or synthetic/toy stand-ins (enforced at task intake).
   3. *Claim-bound verification & Two-Patch Escape:* Bind every experiment and self-only ablation to explicit paper claims (`C1`/`C2`...). After `>=2` failed local patches without simplification, freeze patching and escalate via `Web Pro` / `Carbon`.
   4. *Single-writer safety & Epistemic-delta gate:* Lead coordinator never edits business code; keep one active writer per target path; break zero-delta loops via discriminative probes or two-branch forks.
 

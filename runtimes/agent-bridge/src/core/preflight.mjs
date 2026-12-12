@@ -843,6 +843,7 @@ export function buildAgyCliArgs({
  */
 export function buildCodexExecCliArgs({
   isResume = false,
+  isFork = false,
   sessionId = null,
   useLast = false,
   tmpLastMsgFile = null,
@@ -857,24 +858,28 @@ export function buildCodexExecCliArgs({
   configOverrides = [],
   remoteUrl = null,
 } = {}) {
-  const cliArgs = isResume ? ["exec", "resume", "--json"] : ["exec", "--json"];
+  if (isFork && (!sessionId || isResume)) throw new Error("Codex fork requires a source session.");
+  const hasSource = isResume || isFork;
+  const cliArgs = ["exec"];
+  if (hasSource) cliArgs.push(isFork ? "fork" : "resume");
+  cliArgs.push("--json");
   if (tmpLastMsgFile) {
     cliArgs.push("-o", tmpLastMsgFile);
   }
-  if (!isResume && cwd) {
+  if (!hasSource && cwd) {
     cliArgs.push("-C", cwd);
   }
   if (model) {
     cliArgs.push("-m", model);
   }
   if (sandbox) {
-    if (isResume) {
+    if (hasSource) {
       cliArgs.push("-c", `sandbox_mode=${JSON.stringify(sandbox)}`);
     } else {
       cliArgs.push("-s", sandbox);
     }
   }
-  if (!isResume && approveForMe) {
+  if (!hasSource && approveForMe) {
     cliArgs.push("--approve-for-me");
   }
   if (ephemeral) {
@@ -896,12 +901,12 @@ export function buildCodexExecCliArgs({
   }
   if (Array.isArray(configOverrides)) {
     for (const cfg of configOverrides) {
-      if (isResume && sandbox && /^\s*sandbox_mode\s*=/.test(cfg)) continue;
-      if (effort && /^\s*model_reasoning_effort\s*=/.test(cfg)) continue;
+      if (hasSource && sandbox && /^\s*sandbox_mode\s*=/.test(cfg)) continue;
+      if (effort && /^\s*(["']?)model_reasoning_effort\1\s*=/.test(cfg)) continue;
       cliArgs.push("-c", cfg);
     }
   }
-  if (isResume) {
+  if (hasSource) {
     if (sessionId) {
       cliArgs.push(sessionId);
     } else if (useLast) {

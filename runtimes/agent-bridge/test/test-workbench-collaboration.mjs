@@ -9,7 +9,7 @@ import { registerBridgeTools } from "../src/core/bridge-tools.mjs";
 import { McpStdioServer } from "../src/core/mcp-server.mjs";
 import { createWorkbench } from "../src/workbench/server.mjs";
 
-const prompt = "[/teamwork]\\(slashCommand;teamwork) 那么究竟有没有能够让无论是 7B 还是 1.5B 乃至其他参数量的模型在 TextCrafter、ALFWorld 与 WebShop 都能取得 SOTA 表现的方案呢？Use a very large team of agents. 从而为我构建出一个真正可行且 excellent 的方案. 推进方案与实现的系统升级 过程中要采用/boost 来驱动各个 subagent，从而确保整个方案的质量。不允许任何非公平实验对比的设置";
+const prompt = "[/teamwork]\\(slashCommand;teamwork) 比较小型和大型预测器在三组模拟传感器数据上的效果。Use a very large team of agents. 每项任务都使用 /boost。只允许公平实验对比。";
 
 function environment(t) {
   const keys = ["MCP_CALLER_AGENT", "MCP_TARGET_AGENT", "BRIDGE_WORKBENCH_LEAD_AGENT", "BRIDGE_CALLER_SESSION_ID", "CODEX_THREAD_ID",
@@ -141,4 +141,54 @@ test("Workbench creates a durable exact Teamwork intake, capability-binds a host
   assert.match(vm.runInContext("collaborationMarkup(staged)", context), /Large team requested/);
   assert.match(vm.runInContext("collaborationMarkup(running)", context), /Members bound.*Candidate\/challenger pairs/s);
   assert.match(vm.runInContext("collaborationBoardMarkup({board})", context), /&lt;&lt;b&gt;&gt;/);
+});
+
+test("Workbench mirrors the host resume decision without exposing transport identifiers", async t => {
+  environment(t);
+  const project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "workbench-resume-")));
+  t.after(() => fs.rmSync(project, {recursive:true,force:true}));
+  const file = path.join(project,".agent-bridge/bridge.sqlite");
+  const lead = session(t,file,"lead-session");
+  const worker = session(t,file,"private-worker-session");
+  const {taskId}=await lead("collaborate",{action:"open",mode:"boost",objective:"Explain inconsistent results",eventId:"open",cwd:project});
+  await lead("create_task",{taskId:"author",assignedTo:"codex",prompt:"Check primary sources",cwd:project,autoWakeup:false});
+  await worker("claim_task",{taskId:"author",collaborationTaskId:taskId});
+  await lead("collaborate",{action:"start",taskId,eventId:"start",bindings:{candidate:{taskId:"author"}}});
+  const app=await createWorkbench({project});
+  t.after(()=>app.close());
+  const next=async()=> (await request(app,"/api/tasks/"+taskId)).body.collaboration.next;
+  const expected=(await lead("collaborate",{action:"resume",taskId})).nextAction;
+  assert.equal(expected.action,"resume_bound_workers");
+  assert.deepEqual(await next(),{action:expected.action,stepIds:["candidate"]});
+  await worker("submit_task_receipt",{operation:"work_step",taskId,runId:taskId,stepId:"candidate",stepVersion:1,
+    outcome:"progress",receiptId:"active",summary:"Checking the timestamps",evidenceRefs:["log:sample"]});
+  assert.equal((await next()).action,"continue_workers");
+});
+
+test("a replayed approval cannot hide the latest draft in the Workbench or start it",async t=>{
+  environment(t);
+  const project=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),"workbench-plan-")));
+  t.after(()=>fs.rmSync(project,{recursive:true,force:true}));
+  const lead=session(t,path.join(project,".agent-bridge/bridge.sqlite"),"lead");
+  const app=await createWorkbench({project});
+  t.after(()=>app.close());
+  const opened=await lead("collaborate",{action:"open",eventId:"open",objective:"/teamwork Check the baseline",cwd:project});
+  const {taskId}=opened;
+  const view=async()=> (await request(app,"/api/tasks/"+taskId)).body.collaboration;
+  const draft=acceptance=>({milestones:[{id:"baseline",title:"Review",objective:"Review baseline",deliverable:"Review notes",acceptance}]});
+  const approval={action:"approve",taskId,eventId:"first",specification:draft("Inspect inputs"),approval:{
+    type:"existing_authorization",sourceRefs:[opened.intake.sourceRef],successCriteria:["Check baseline parity"]}};
+  await lead("collaborate",approval);
+  assert.equal((await view()).next.action,"bind_and_start");
+  await lead("collaborate",{action:"plan",taskId,eventId:"new",specification:draft("Inspect inputs and seeds")});
+  assert.equal((await lead("collaborate",approval)).duplicate,true);
+  const updated=await view();
+  assert.equal(updated.approval,null);
+  assert.equal(updated.phase,"needs_approval");
+  await lead("collaborate",{action:"start",taskId,eventId:"start"},/needs_approval/);
+  const {specification,...sameScope}=approval;
+  await lead("collaborate",{...sameScope,eventId:"approved-new"});
+  assert.equal((await view()).next.action,"bind_and_start");
+  const result=await lead("collaborate",{action:"start",taskId,eventId:"start"});
+  assert.equal(result.run.collaboration.milestones[0].acceptance,"Inspect inputs and seeds");
 });

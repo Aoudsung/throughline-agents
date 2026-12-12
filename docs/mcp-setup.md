@@ -19,6 +19,14 @@ Codex can run the installed helper and handle the paths and configuration. The s
 
 There are no npm dependencies to install. The helper chooses a project-local database at `.agent-bridge/bridge.sqlite`, outside the runtime package. All adapters generated for this project use that same database. Provider authentication stays in each provider's supported local configuration. The optional Antigravity SDK route requires its own SDK installation; the CLI and message bridge do not require that route.
 
+## Assignment routing
+
+The Bridge includes the [Router client](../runtimes/agent-bridge/src/core/router-client.mjs). Automatic effort selection and discovery of additional Codex models use a separately installed Luna Router at `~/.codex/luna-router/codex-route`. The repository does not include a running service, account configuration, session bindings or model catalog from another machine. Installation, local research memory, the workbench demo and collaboration blueprints work without the Router.
+
+Use `bridge_dispatch(action="plan_only", target="codex", model=..., prompt=...)` with one member's actual assignment. A successful result contains `plan.spawnArgs` for a native worker and a top-level `planId` for a Bridge worker. Do not reuse a plan for a different assignment. Automatic selection passes the assignment and relevant scope to the configured judge. Keep credentials and unrelated private material out of the task.
+
+Without a Router, use a model already in the [authorized catalog](../runtimes/agent-bridge/docs/model-catalog.md) and an explicit user-selected supported effort, or resume an existing binding. Planning reports an unavailable Router when discovery or a new automatic decision is required. The host still needs access to the chosen model for execution.
+
 ## Choose connections
 
 The server filename identifies the execution backend. `MCP_CALLER_AGENT` identifies the client connecting to it.

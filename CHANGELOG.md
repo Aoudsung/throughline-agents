@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.7.0 — Evidence-driven collaboration and manual updates
+
+- The bilingual [workbench](docs/workbench.md) opens with the research question, a decision inbox, progress and findings. Switch between Chinese and English without leaving the current view. New projects include editable starter requests.
+- Use [focus](docs/research-decisions.md) to resume a research decision, compare predictions and identify which work depends on new evidence.
+- [Boost, Swarm and Teamwork](docs/collaboration-modes.md) can record observed checks, challenge selected branches, reopen affected work and transfer the Lead role. The research route checks the decisive observation at each milestone.
+- Plan each child assignment with its own model, task and permitted effort levels. Keep explicit choices and reuse a bound plan only for its original assignment.
+- [Manually synchronize registered installations](docs/local-sync.md) with change previews, backups, local conflict detection and rollback. Host configuration, research records and deployment targets remain local.
+- Replace workspace-specific examples with synthetic fixtures. Exclude local bindings, session exports and unrelated working-tree paths from review bundles.
+
 ## v1.6.2 — Scoped integration and supervised writer handoff
 
 Read-only members can integrate evidence under a broader approved step. Local supervised CLI writers can hand overlapping paths to dependent steps after versioned delivery and confirmed process-group exit. Pending tasks, active attempts, stale receipts and repairs are covered by a single-file SQLite regression with a local stand-in executable.

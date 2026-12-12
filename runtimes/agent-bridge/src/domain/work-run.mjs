@@ -14,7 +14,7 @@ const modes = new Set(["auto", "single", "parallel", "investigate", "milestone"]
 const kinds = new Set(["work", "independent", "synthesis", "challenge", "review", "milestone"]);
 const agents = new Set(["codex", "claude-code", "antigravity"]);
 const terminal = new Set(["completed", "cancelled", "failed"]);
-const outcomes = new Set(["progress", "delivered", "counterexample", "revise", "accept"]);
+const outcomes = new Set(["progress", "blocked", "delivered", "counterexample", "revise", "accept"]);
 const assessments = new Set(["supported", "counterexample", "insufficient"]);
 const isIndependent = step => step.kind === "independent";
 const isCheck = step => ["challenge", "review", "synthesis"].includes(step.kind);
@@ -109,29 +109,34 @@ function within(root, candidate) {
 }
 
 export function validateCollaborationMemberScope(root, memberTask, steps, permissions) {
-  const allowedRoots = steps.flatMap(step => roots(root,
-    step.taskId === null ? step.declaredWriteRoots ?? [] : step.writeRoots ?? []));
+  const allowedRoots = steps
+    ? steps.flatMap(step => roots(root, step.taskId === null ? step.declaredWriteRoots ?? [] : step.writeRoots ?? []))
+    : roots(root, permissions?.writeRoots ?? []);
+  const replacement = "Ask the Lead to create a replacement child task with the approved scope.";
   if (roots(memberTask).some(scope => !allowedRoots.some(allowed => within(allowed, scope)))) {
-    throw new Error("Member task has write access beyond its assigned step scope");
+    const scope = steps ? "its assigned step scope" : "the Lead's approved writeRoots";
+    throw new Error(`Member task has write access beyond ${scope}. ${replacement}`);
   }
-  if (!memberTask.permissions || !permissions) return;
-  const forbidden = new Set(memberTask.permissions.forbiddenOperations ?? []);
-  if ((permissions.forbiddenOperations ?? []).some(operation => !forbidden.has(operation))) {
-    throw new Error("Member task must preserve the Lead's forbidden operations");
+  if (!permissions) return;
+  const memberPermissions = memberTask.permissions ?? {};
+  const forbidden = new Set(memberPermissions.forbiddenOperations ?? []);
+  const missing = (permissions.forbiddenOperations ?? []).filter(operation => !forbidden.has(operation));
+  if (missing.length) {
+    throw new Error(`Member task is missing required forbiddenOperations ${JSON.stringify(missing)}. Ask the Lead to create a replacement child task with these restrictions.`);
   }
   const approved = roots(root, [...(permissions.readRoots ?? []), ...(permissions.writeRoots ?? [])]);
-  if (approved.length && roots(memberTask, memberTask.permissions.readRoots ?? [])
+  if (approved.length && roots(memberTask, memberPermissions.readRoots ?? [])
     .some(scope => !approved.some(allowed => within(allowed, scope)))) {
-    throw new Error("Member task has read access beyond the approved material");
+    throw new Error(`Member task has read access beyond the approved material. ${replacement}`);
   }
   const tools = permissions.requestedTools ?? [];
-  if (tools.length && (memberTask.permissions.requestedTools ?? []).some(value => !tools.includes(value))) {
-    throw new Error("Member task exceeds the Lead's requestedTools scope");
+  if (tools.length && (memberPermissions.requestedTools ?? []).some(value => !tools.includes(value))) {
+    throw new Error(`Member task exceeds the Lead's requestedTools scope. ${replacement}`);
   }
   const allowed = new Set(permissions.allowedCommands ?? []);
   if (!allowed.size) return;
   const parentRules = rootCommandRules(permissions.readRoots, permissions.writeRoots).filter(rule => allowed.has(rule.command));
-  const childRules = rootCommandRules(memberTask.permissions.readRoots, memberTask.permissions.writeRoots);
+  const childRules = rootCommandRules(memberPermissions.readRoots, memberPermissions.writeRoots);
   const permitted = new Set(allowed);
   for (const child of childRules) {
     if (parentRules.some(parent => parent.operation === child.operation &&
@@ -139,9 +144,17 @@ export function validateCollaborationMemberScope(root, memberTask, steps, permis
       permitted.add(child.command);
     }
   }
-  if ((memberTask.permissions.allowedCommands ?? []).some(command => !permitted.has(command))) {
-    throw new Error("Member task exceeds the Lead's allowedCommands scope");
+  if ((memberPermissions.allowedCommands ?? []).some(command => !permitted.has(command))) {
+    throw new Error(`Member task exceeds the Lead's allowedCommands scope. ${replacement}`);
   }
+}
+
+function canAttachCollaborationDelivery(engine, root, task) {
+  // Keep the ordinary receipt intact. The run still requires a separate step receipt.
+  const project = path.resolve(root.cwd || ".");
+  return task?.metadata?.workflow?.status === "delivered" && task.id !== root.id &&
+    !task.metadata.workRunBinding && !task.metadata.workRun &&
+    roots(task).every(scope => within(project, scope)) && collaborationSessionAttested(engine, task, root);
 }
 
 function getAncestors(steps) {
@@ -219,6 +232,7 @@ function normalizeRequirements(task, values, steps) {
     requirementId: required(item.requirementId, "requirementId"),
     description: required(item.description, "requirement description"),
     stepIds: refs(item.stepIds ?? [], "requirement stepIds"),
+    ...(item.milestoneId && { milestoneId: required(item.milestoneId, "milestoneId") }),
   }));
   const index = byId(list, "requirementId");
   const contract = task.metadata.workflow.contract;
@@ -247,7 +261,9 @@ function validateTrackExclusivity(engine, task, steps, ancestors, boundTaskIds) 
   for (const [i, left] of steps.entries()) {
     for (const right of steps.slice(i + 1)) {
       if (ancestors.get(left.stepId).has(right.stepId) || ancestors.get(right.stepId).has(left.stepId)) continue;
-      if (left.writeRoots.some(a => right.writeRoots.some(b => within(a, b) || within(b, a)))) {
+      const leftRoots = left.declaredWriteRoots ?? left.writeRoots;
+      const rightRoots = right.declaredWriteRoots ?? right.writeRoots;
+      if (leftRoots.some(a => rightRoots.some(b => within(a, b) || within(b, a)))) {
         throw new Error(`WRITE_ROOT_CONFLICT: Concurrent steps ${left.stepId} and ${right.stepId} overlap`);
       }
       if (left.taskId && left.taskId === right.taskId) {
@@ -323,7 +339,10 @@ function normalizePlan(engine, task, requestedMode, input, allowPendingBindings)
     if (!within(path.resolve(task.cwd || "."), path.resolve(workTask.cwd || "."))) {
       throw new Error(`Step ${stepId} task must belong to the work run project`);
     }
-    if (["delivered", "completed", "cancelled"].includes(workTask.metadata.workflow.status)) {
+    const workflowStatus = workTask.metadata.workflow.status;
+    const canAttachDelivery = allowPendingBindings && plan.collaboration && canAttachCollaborationDelivery(engine, task, workTask);
+    if (["completed", "cancelled"].includes(workflowStatus) ||
+        (workflowStatus === "delivered" && !canAttachDelivery)) {
       throw new Error(`Step ${stepId} cannot bind a task with a final workflow receipt`);
     }
     const session = taskSession(workTask);
@@ -406,7 +425,8 @@ function refresh(engine, run, incoming = null) {
       step.blockedBy = [...new Set([...step.blockedBy, ...missingAnalyses])];
     }
     step.status = step.receipt ? "delivered" : run.acceptance ? "stopped" :
-      step.blockedBy.length ? "waiting" : (!step.taskId || members.get(step.memberId).retiredAt) ? "pending_binding" : "ready";
+      step.blockedBy.length ? "waiting" : step.blocker ? "blocked" :
+      (!step.taskId || members.get(step.memberId).retiredAt) ? "pending_binding" : "ready";
     if (step.receipt && isIndependent(step)) {
       step.receipt = run.evidenceUnlocked ? currentReceipt(engine, run, step, incoming) :
         { receiptId: step.receipt.receiptId, stepVersion: step.version };
@@ -457,6 +477,11 @@ function emitReady(engine, task, run, previous = []) {
   const before = new Set(previous.filter(step => step.status === "ready").map(step => JSON.stringify([step.stepId, step.version])));
   for (const old of previous) {
     const next = run.steps.find(step => step.stepId === old.stepId);
+    if (old.blocker && !next?.blocker) {
+      obsoleteRunNotices(engine, { run, recipient: coordinator(task, run),
+        match: notice => notice.body.metadata?.blockerReceiptId === old.blocker.receiptId,
+        reason: "skipped_work_run_stale" });
+    }
     if (old.status === "pending_binding" && !(next?.status === "pending_binding" && next.version === old.version)) {
       obsoleteRunNotices(engine, { run, recipient: coordinator(task, run),
         match: notice => notice.body.metadata?.bindingStepId === old.stepId && notice.body.metadata?.stepVersion === old.version,
@@ -471,6 +496,17 @@ function emitReady(engine, task, run, previous = []) {
   }
   for (const step of run.steps) {
     const prior = previous.find(item => item.stepId === step.stepId);
+    if (step.status === "blocked" && !prior?.blocker && run.evidenceUnlocked) {
+      const entry = recordWorkBoardEntry(engine, task, JSON.stringify(["blocked", step.blocker.receiptId]), {
+        type: "step_blocked", channel: "main", fromMemberId: step.memberId, toMemberIds: ["@coordinator"],
+        stepId: step.stepId, stepVersion: step.version, receiptId: step.blocker.receiptId,
+        text: `Step ${step.stepId} is blocked. Inspect the current step for the required intervention.`,
+      });
+      const recipient = coordinatorBinding(engine, task, run);
+      const sender = run.members.find(item => item.memberId === step.memberId);
+      if (recipient) notifyWorkBoardPost(engine, { task, run, sender, recipient, seq: entry.seq,
+        metadata: { blockerReceiptId: step.blocker.receiptId } });
+    }
     if (step.status === "pending_binding" && run.evidenceUnlocked &&
         !(prior?.status === "pending_binding" && prior.version === step.version)) {
       const entry = recordWorkBoardEntry(engine, task, JSON.stringify(["binding", step.stepId, step.version, run.version]), {
@@ -516,6 +552,7 @@ function resultOf(run) {
   const { runId, taskId, workMode, requestedMode, selectionReason, version, status, readySteps } = run;
   return {
     accepted: true, runId, taskId, workMode, requestedMode, selectionReason, version, status, readySteps,
+    ...(run.collaboration && { mode: run.collaboration.mode, route: run.collaboration.route }),
     bindingNeededSteps: run.bindingNeededSteps, queuedSteps: run.queuedSteps,
     ...(run.acceptance && { disposition: run.acceptance.disposition ?? "complete" }),
   };
@@ -564,11 +601,8 @@ function dynamicTask(engine, root, run, member, taskId, deferredSteps = null) {
   const binding = task?.metadata?.workRunBinding;
   const belongs = task?.id === root.id || binding?.taskId === root.id && binding.memberId === member.memberId;
   const workflowStatus = task?.metadata?.workflow?.status;
-  // A worker may finish its ordinary task before its planned role is bound.
-  // Keep that receipt intact; the run still requires a separate step receipt.
-  const canAttachDelivery = deferredSteps && run.collaboration && !binding &&
-    workflowStatus === "delivered" && collaborationSessionAttested(engine, task, root);
-  if (!task?.metadata?.workflow || ![root.from_agent, run.leadAgent].includes(task.from_agent) ||
+  const canAttachDelivery = deferredSteps && run.collaboration && canAttachCollaborationDelivery(engine, root, task);
+  if (!task?.metadata?.workflow || (!belongs && ![root.from_agent, run.leadAgent].includes(task.from_agent)) ||
       task.assigned_to !== member.agent || taskSession(task) !== member.conversationId ||
       terminal.has(task.status) || ["completed", "cancelled"].includes(workflowStatus) ||
       (workflowStatus === "delivered" && !canAttachDelivery) ||
@@ -693,7 +727,11 @@ function addCollaborationTrack(engine, task, run, track) {
   const gate = addedStepIds.at(-1);
   const requested = refs(track.beforeStepIds ?? [], "beforeStepIds");
   const final = run.collaboration?.finalStepId;
-  const downstream = new Set(final ? [...requested, final] : requested);
+  // Route new parallel contributions through the existing integration by default.
+  // An explicit dependency remains authoritative for follow-up checks on that result.
+  const integration = run.collaboration?.mode === "swarm" && !requested.length
+    && run.steps.find(item => item.stepId === "swarm-integrate");
+  const downstream = new Set(integration ? [integration.stepId] : final ? [...requested, final] : requested);
   const revised = new Set();
   for (const id of downstream) {
     const step = run.steps.find(item => item.stepId === id);
@@ -731,6 +769,7 @@ function reassignRunTrack(engine, task, run, args) {
   const step = run.steps.find(item => item.stepId === args.stepId);
   if (!step || step.receipt || isIndependent(step)) throw new Error("Reassignment requires an undelivered public track");
   if (args.stepVersion !== step.version) throw new Error("WORK_RUN_STEP_VERSION_CONFLICT");
+  if (step.stepId === run.collaboration?.finalStepId) throw new Error("Transfer the final check through lead handoff");
   const member = activeMember(run, args.memberId);
   const pair = run.collaboration?.boostPairs?.find(item => item.authorStepId === step.stepId || item.reviewStepId === step.stepId);
   if (pair && run.steps.some(item => item.stepId !== step.stepId &&
@@ -740,7 +779,7 @@ function reassignRunTrack(engine, task, run, args) {
   const proposed = dynamicTask(engine, task, run, member, args.memberTaskId ?? member.taskId);
   const previous = step.taskId && engine.repos.getTask(step.taskId);
   if (step.memberId === member.memberId && step.taskId === proposed.id) throw new Error("The track already has this binding");
-  if (step.status === "ready" && previous?.status === "in_progress") {
+  if ((step.status === "ready" || step.blocker) && previous?.status === "in_progress") {
     throw new Error("Reassignment requires the current execution to stop first");
   }
   const scope = workScope(proposed, args, step.stepId);
@@ -748,8 +787,15 @@ function reassignRunTrack(engine, task, run, args) {
       step.writeRoots.some(root => !scope.some(allowed => within(allowed, root)))) {
     throw new Error("Reassignment must preserve the track's write scope");
   }
+  invalidate(run, step, {});
+  rebindRunTrack(engine, task, run, step, member, proposed, scope);
+  return { stepId: step.stepId, memberId: member.memberId };
+}
+
+function rebindRunTrack(engine, task, run, step, member, proposed, scope) {
+  const previous = step.taskId && engine.repos.getTask(step.taskId);
   const oldMember = run.members.find(item => item.memberId === step.memberId);
-  invalidate(run, step, { memberId: member.memberId, taskId: proposed.id, writeRoots: scope });
+  Object.assign(step, { memberId: member.memberId, taskId: proposed.id, writeRoots: scope });
   if (previous && previous.id !== proposed.id) {
     bindDynamicTask(engine, task, run, previous, oldMember);
     if (previous.id !== task.id && !run.steps.some(item => item.taskId === previous.id && !item.receipt)) {
@@ -758,7 +804,38 @@ function reassignRunTrack(engine, task, run, args) {
     }
   }
   bindDynamicTask(engine, task, run, proposed, member);
-  return { stepId: step.stepId, memberId: member.memberId };
+}
+
+function finalCheck(run) {
+  return run.steps.find(step => step.stepId === run.collaboration?.finalStepId);
+}
+
+function leadCheckTask(engine, task, run, step, member) {
+  const ancestors = getAncestors(run.steps).get(step.stepId);
+  if (run.steps.some(item => item.memberId === member.memberId &&
+      (step.dependsOn.includes(item.stepId) ||
+        (ancestors.has(item.stepId) && ["work", "milestone", "synthesis"].includes(item.kind))))) {
+    throw new Error("The lead must be independent of the work under final check");
+  }
+  const proposed = dynamicTask(engine, task, run, member, member.taskId, [step]);
+  if (step.writeRoots.length || roots(proposed).length || proposed.metadata.writeExecution) {
+    throw new Error("Lead handoff requires a read-only task for the final check");
+  }
+  return proposed;
+}
+
+function bindLeadCheck(engine, task, run, step, member, proposed) {
+  rebindRunTrack(engine, task, run, step, member, proposed, []);
+  const role = run.collaboration.roles?.find(item => item.stepId === step.stepId);
+  if (role) role.memberId = member.memberId;
+  validateTrackExclusivity(engine, task, run.steps, getAncestors(run.steps), new Set(run.steps.map(item => item.taskId)));
+}
+
+function rebindReopenedLeadCheck(engine, task, previous, run) {
+  const step = finalCheck(run);
+  if (!step || step.receipt || !finalCheck(previous)?.receipt || !run.leadMemberId || step.memberId === run.leadMemberId) return;
+  const member = activeMember(run, run.leadMemberId);
+  bindLeadCheck(engine, task, run, step, member, leadCheckTask(engine, task, run, step, member));
 }
 
 function handoffRunLead(engine, task, run, args) {
@@ -769,7 +846,12 @@ function handoffRunLead(engine, task, run, args) {
       (run.evidenceUnlocked === false && run.steps.some(step => isIndependent(step) && step.memberId === member.memberId))) {
     throw new Error("Handoff requires a distinct active member with its exact eligible session binding");
   }
-  dynamicTask(engine, task, run, member, member.taskId);
+  const step = finalCheck(run);
+  const proposed = step ? leadCheckTask(engine, task, run, step, member) : dynamicTask(engine, task, run, member, member.taskId);
+  if (step && !step.receipt && (step.memberId !== member.memberId || step.taskId !== proposed.id)) {
+    invalidate(run, step, {});
+    bindLeadCheck(engine, task, run, step, member, proposed);
+  }
   const followsLead = run.acceptorFollowsLead ?? run.acceptor === task.from_agent;
   run.leadAgent = member.agent;
   run.leadMemberId = member.memberId;
@@ -811,6 +893,7 @@ export function changeWorkRun(engine, args) {
     const apply = changes[args.action];
     if (!apply) throw new Error("Unknown work run change");
     const details = apply();
+    rebindReopenedLeadCheck(engine, task, previous, run);
     if (["add_track", "bind_member", "reassign_track"].includes(args.action)) {
       validateTrackExclusivity(engine, task, run.steps, getAncestors(run.steps), new Set(run.steps.map(step => step.taskId)));
     }
@@ -860,6 +943,7 @@ function invalidate(run, target, update, revised = new Set()) {
       step.version += 1;
       step.receipt = null;
       step.progress = null;
+      delete step.blocker;
       step.rejection = null;
       step.revision = null;
     }
@@ -923,7 +1007,13 @@ function accept(engine, task, run, args) {
   const requirementEvidence = records(args.requirementEvidence, "requirementEvidence").map(item => {
     const req = requirements.get(item.requirementId);
     if (!req) throw new Error(`Unknown delivery requirement ${item.requirementId}`);
-    const assessment = assessRequirement(item, req, steps, run.evidenceUnlocked);
+    // A partial delivery can retain a finished, explicitly mapped milestone.
+    // Full acceptance still requires the final independent check.
+    const milestone = partial && req.milestoneId &&
+      run.collaboration?.milestones.find(stage => stage.id === req.milestoneId);
+    const eligible = milestone && milestone.exitStepIds.every(id => steps.get(id)?.receipt)
+      ? { ...req, stepIds: [...req.stepIds, ...milestone.exitStepIds] } : req;
+    const assessment = assessRequirement(item, eligible, steps, run.evidenceUnlocked);
     const prior = coverage.get(req.requirementId);
     if (prior && prior !== assessment.assessment) {
       throw new Error(`Requirement ${req.requirementId} must have a single assessment`);
@@ -986,6 +1076,24 @@ function closeTasks(engine, root, run) {
   }
 }
 
+function observedCheck(run, step, value) {
+  if (value == null) {
+    if (run.collaboration?.requestedStrategy?.requireChecks && isCheck(step)) {
+      throw new Error("This check requires check.test and check.observed. Use blocked if the test is unavailable.");
+    }
+    return null;
+  }
+  const test = required(value.test, "check.test");
+  const observed = required(value.observed, "check.observed");
+  if (test === observed) throw new Error("The observation must describe the result of the test");
+  const inputs = byId(run.steps, "stepId");
+  return { test, observed, ...(value.alternative != null && { alternative: required(value.alternative, "check.alternative") }),
+    inputs: step.dependsOn.map(stepId => {
+      const input = inputs.get(stepId);
+      return { stepId, stepVersion: input.version, receiptId: input.receipt.receiptId };
+    }) };
+}
+
 function applyWorkRunReceipt(engine, args, isolated = false) {
   if (!outcomes.has(args.outcome)) throw new Error(`Unknown work run receipt outcome: ${args.outcome}`);
   return transactWorkRun(engine, args, "work_run_receipt", args.receiptId, task => {
@@ -1006,7 +1114,7 @@ function applyWorkRunReceipt(engine, args, isolated = false) {
       if (isolated && (!isIndependent(step) || args.packetDigest !== step.inputPacket.digest)) {
         throw new Error("An isolated receipt must match its approved independent input packet");
       }
-      if (isIndependent(step) && !isolated && ["progress", "delivered"].includes(args.outcome)) {
+      if (isIndependent(step) && !isolated && ["progress", "blocked", "delivered"].includes(args.outcome)) {
         throw new Error("Independent work requires a receipt from the isolated executor");
       }
       if (step.version !== args.stepVersion) {
@@ -1025,7 +1133,8 @@ function applyWorkRunReceipt(engine, args, isolated = false) {
           sourceRefs: evidence(args.sourceRefs, "revision sourceRefs"),
         } });
       } else {
-        if (step.status !== "ready") throw new Error(`Step ${step.stepId} is ${step.status}`);
+        const resuming = step.status === "blocked" && args.outcome === "progress";
+        if (step.status !== "ready" && !resuming) throw new Error(`Step ${step.stepId} is ${step.status}`);
         if (args.outcome === "delivered") {
           const summary = required(args.summary, "delivery summary");
           const evidenceRefs = evidence(args.evidenceRefs, "delivery evidenceRefs");
@@ -1035,11 +1144,19 @@ function applyWorkRunReceipt(engine, args, isolated = false) {
             validateComparisonEvidence(protocol, args.comparisonEvidence, { disposition: "partial", evidenceRefs });
           }
           step.receipt = { receiptId: args.receiptId, stepVersion: step.version, summary, evidenceRefs };
+          const check = observedCheck(run, step, args.check);
+          if (check) step.receipt.check = check;
           if (fairAudit && args.comparisonEvidence !== undefined) step.receipt.comparisonEvidence = structuredClone(args.comparisonEvidence);
           step.progress = null;
+        } else if (args.outcome === "blocked") {
+          if (!run.collaboration || !run.evidenceUnlocked) throw new Error("Blockers require an open collaboration step");
+          step.progress = null;
+          step.blocker = { receiptId: args.receiptId, summary: required(args.summary, "blocker and next action"),
+            evidenceRefs: refs(args.evidenceRefs ?? [], "blocker evidenceRefs") };
         } else if (args.outcome === "progress") {
           const summary = required(args.summary, "progress summary");
-          step.progress = { receiptId: args.receiptId, ...(!isIndependent(step) && { summary }) };
+          delete step.blocker;
+          step.progress = resuming ? null : { receiptId: args.receiptId, ...(!isIndependent(step) && { summary }) };
         } else if (args.outcome === "counterexample") {
           const claim = args.counterexample;
           const target = run.steps.find(item => item.stepId === claim?.stepId);
@@ -1054,6 +1171,7 @@ function applyWorkRunReceipt(engine, args, isolated = false) {
         }
       }
     }
+    rebindReopenedLeadCheck(engine, task, previous, run);
     run.version += 1;
     refresh(engine, run, args);
     const saved = saveRun(engine, task, run);

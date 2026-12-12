@@ -1,14 +1,28 @@
 # 协作运行协议
 
-## 从题面启动
+## 主控替用户完成交接
 
-单人能完成的有界任务沿用普通任务。一次难题的候选构造、独立挑战和返修用 Boost。能同时推进并独立交付的分支用 Swarm。需要管理上游版本、依赖和终验的获准项目用 Teamwork。显式名称优先。用户消息开头的 `/teamwork` 或客户端传入的 `[/teamwork](slashCommand;teamwork)`（括号可能转义）选择外层 Teamwork。题面中要求“用 /boost 驱动各个子代理”适用于每个实质任务，不会替换外层模式。保留整个原始题面，再把组合方式及适用范围写入实施计划。
+先选交付物。一个结果需要挑战和打磨用 Boost，几份独立产物需要合并用 Swarm，有上游版本和交付依赖用 Teamwork。用户明确指定时沿用其选择。能在当下查清的前置问题先查，用户无需选择角色或填写协议。
 
-1. 从绑定到当前宿主会话的 Lead 连接调用 `bridge_collaborate`，传 `action: "open"`、`eventId`、用户题面原文 `objective`、`mode`（显式方式或 `auto`）及授权的项目范围。返回 `taskId` 和计划状态。读 `planningBrief`、项目记录和原始证据，编写 `specification`，通过 `action: "plan"` 携带 `taskId` 和 `eventId` 保存。可单独用不带 `taskId` 的 `plan` 预览。只有影响科学含义、授权或资源边界的未决事项需要问用户。
-2. Teamwork 在派工前用 `action: "approve"` 记录 `approval`。`type: "existing_authorization"` 引用确实覆盖当前范围的原始请求（`task:<根任务ID>:original-request`）或已获准的合同来源，`type: "confirmed"` 引用用户确认。写明 `sourceRefs`、`successCriteria`、`constraints` 及所需的 `attachmentRefs`。这些字段接受字符串数组。待批准的新增范围维持待决。
-3. 对待派的每个成员，先用具体工作目标、读写范围和隔离要求调用 `bridge_plan_dispatch`，取其 `planId` 创建协议 2 子任务。真实工作会话通过 `bridge_claim_task(taskId: ..., collaborationTaskId: ...)` 认领子任务，后者填写根任务 ID。用 `bridge_collaborate` 的 `action: "start"` 提交根 `taskId`、`eventId` 和 `bindings: {成员ID: {taskId: "对应子任务ID"}}`。按返回的就绪状态和资源上限派工。可先启动已就绪的工作，随后用 `action: "bind"` 和 `taskId`、`eventId`、`runVersion`、`memberId`、`memberTaskId` 补充真实绑定。
-4. 在已有运行上用 `action: "status"` 检查进展或用 `action: "resume"` 续接，都传原 `taskId`。根据当前版本、就绪步骤和 `nextAction` 推进具体动作。执行者用真实绑定的会话，调用 `action: "brief"`，传 `taskId` 和获分配的 `stepId`。它只读取获准输入、引用和看板视图，提交版本化工作回执后退出。主控恢复时继续派发已就绪工作，并处理返修与验收。
-5. 用 `bridge_work_board` 的 `status` 和 `read` 获取运行与消息，从实际读到的最后序号开始读增量。用 `post` 发布证据引用或交接，仅用 `toMemberIds` 唤醒下一位行动者。生命周期操作需要当前运行版本和事件标识。按消息实际消费进展，区分等待执行、等待证据、待主控决策和路由故障。
+| 环节 | compact MCP | 完整 Lead 或 worker MCP |
+|---|---|---|
+| 规划和恢复 | `bridge_collaborate` | 同名工具。worker 只读自己的 `brief` |
+| 建子任务 | `bridge_dispatch(action="plan_only")` 后用 `create_task` | `bridge_plan_dispatch` 后用 `bridge_create_task` |
+| 成员认领 | `bridge_deliver(action="claim")` | `bridge_claim_task` |
+| 步骤结果 | `bridge_deliver(action="receipt", evidence=[...])` | `bridge_submit_task_receipt(operation="work_step", evidenceRefs=[...])` |
+| 看板 | `bridge_inbox` 的 `board_status`、`board_read`、`board_post`，发布正文用 `content` | `bridge_work_board` 的 `status`、`read`、`post`，发布正文用 `text`。增员、改派、交接等生命周期操作用 Lead 或项目 CLI |
+| 验收 | `bridge_deliver(action="accept")` | `bridge_accept_task_delivery` |
+
+1. **主控接题。** 调用 `open`，带上题面原文 `objective`、`mode`、`eventId` 和授权范围。用返回的根 `taskId` 及新 `eventId` 执行 `plan`。同一次调用重试时键与参数保持不变。旧运行直接 `resume`。
+2. **把验收条件落实到工作。** 新版技能使用 `specification.requireChecks: true`。Boost 按实际目标选 `route`，打磨方案用 `improvement`、查因用 `investigation`、交付代码修复用 `coding`。Swarm 的 `tracks` 彼此独立，可把高风险分支标为 `mode: "boost"` 提前复核。Teamwork 用 `milestones` 的 `dependsOn` 明示依赖，按交付类型选[执行路径](../../teamwork/references/execution-paths.md)。研究分歧见[证据和下一步](research-focus.md)。
+3. **主控记录授权。** Teamwork 执行 `approve`。题面覆盖的工作用 `approval.type="existing_authorization"`、`sourceRefs=["task:<根ID>:original-request"]`、`successCriteria` 和必要约束。明确确认的范围可用 `confirmed`。新版批准绑定计划和合同，改变阶段、要求或比较协议后需用新事件键重录。已有授权够用时由主控处理。
+4. **先开能做的部分。** 通过 `start` 提交 `bindings: {成员ID: {taskId: 子任务ID}}`，也可先空绑定再逐个 `bind`。建子任务传 `collaborationTaskId=根ID` 继承禁止操作，只给必要的读写范围。compact 可传 `sourceRecordIds` 支持失效告警。真实成员在自己的会话中以 **子任务 ID** 认领，`collaborationTaskId` 始终为根 ID。后续绑定用根 ID、`eventId`、当前 `runVersion`、`memberId`、`memberTaskId`。
+5. **成员读取并交付。** 绑定后用 **根 ID** 和分配的 `stepId` 读 `brief`。核对 `step.inputs`、`sourceInputs` 中的原件和 `retest` 中的历史失败用例。新版可直接复用 `step.receiptTarget` 的四个字段。手填时 `taskId`、`runId` 都填根 ID，传 `stepId`、实际 `stepVersion`、稳定 `receiptId`、`outcome`、`summary` 及可复查的证据引用。结果较短可直接放在摘要里。较长的结果提供获准读取的精确文件位置、版本或补丁 ID。已交普通回执的成员可继续绑定，复用候选并补交当前步骤证据。
+6. **用结果推动下一步。** 正常交付用 `delivered`。检查、整合及终验提供 `check: {test, observed}`，附可选的 `alternative`。例如 `{"test":"按旧版地域占比重算两版失败率","observed":"同权重下新版从 2.75% 升至 3.21%","alternative":"保留原始样本降幅，撤回推广建议"}`。系统自动记录上游版本。材料不足用 `blocked`，在摘要写出缺口及解除条件。解决后原成员提交 `progress` 请求恢复，确认就绪后再工作。用户无需催全队。上游违反验收条件用 `counterexample` 指出目标 step、描述和证据，改进建议不冒充失败。主控可用 `revise` 和 `sourceRefs` 要求修改已交结果。
+7. **主控接续和验收。** `resume` 查 `readySteps`、`bindingNeeded` 和 `blockers`。已有工作进行中也检查能否同时绑定空缺。遇到 `resume_bound_workers`，只恢复 `resumeTargets` 指向的真实会话，附根 ID、步骤和版本。新增 Swarm 产物默认接到整合步骤，特殊依赖用 `beforeStepIds` 指定。用 `handoff_lead` 交给独立、只读、已绑定的新主控，不能交给实质作者或终验的直接上游。核对每项要求与当前证据，完成 `lead-check` 后另行验收。部分交付保留缺口，向用户明确可用范围。Teamwork 计划中给可独立验收的要求设 `milestoneId`。该阶段全部核验通过后，部分结案可引用其当前出口回执。完整验收仍需终验。
+
+旧运行和未启用 `requireChecks` 的调用保留原回执格式。不要给旧运行强加新版字段。新版的 `improvement` 默认开启检查。技能与运行时应配套安装。旧版工具不支持时用下方项目 CLI，仍不可用则明确缺口，仅在可用会话和已获授权内继续。
+
 
 项目允许自动唤醒时，可在 `open`、已绑定宿主会话的 `bridge_claim_task` 或经验证后补绑定的 `bind` 中传 `autoWakeup: true`。已明确获准的传输可用 `wakeupDriver` 指定。路由使用真实会话，保留原有配置；无可用传输时保留收件箱消息。`resume` 的 `readySteps[].handoff` 给出步骤版本和投递状态。`queued`、`dispatching` 和 `host_accepted` 记录传输进展，`consumed` 表示成员读过通知，`working` 来自该版本的工作回执。看到 `resume_bound_workers`，或宿主确认成员已空闲且当前版本还有工作，主控应使用派工时记录的真实代理标识发起原生 follow-up，带上 `taskId`、`runId`、`stepId` 和 `stepVersion`，让同一成员读取返修证据并完成回执。原生宿主要求恢复该会话时，使用获准的恢复入口。原会话不可恢复时，通过已授权的成员重绑或转派安排具备相同权限的真实会话。用户无需转发任务。暂停期间等候解除暂停。
 
@@ -25,6 +39,18 @@ python3 .agents/skills/codex-research-orchestrator/scripts/research_setup.py col
 ```
 
 全局挂载可使用该技能目录下的同一个 `scripts/research_setup.py` 并指定真实项目。Lead、子任务和续接共用同一项目库。自定义项目数据库用 `--bridge-db` 显式指定，并在各会话沿用。Worker 用宿主配置的 `worker` profile，或在启动 CLI 时补充 `--worker`，然后执行 `claim`、`brief` 或提交回执。
+
+### 同一个请求只建立一次运行
+
+`$codex_boost` 和 `/boost` 都选择 `boost` 模式。`$codex_swarm`、`$codex_teamwork` 也分别对应 `swarm`、`teamwork`。保留用户原文，统一用 `bridge_collaborate` 开始或恢复。已有 `taskId` 先读原运行状态。使用 Bridge 的任务不另外建立独立看板，既有独立看板继续从其原始记录恢复。
+
+### 每位成员单独选档
+
+主控为每个新子任务传入各自的目标、模型、材料范围和验收条件。默认省略 `effort`，Router 会先请 Luna 选档。用户明确给某个成员指定档位时按指定值执行，固定角色和项目授权有冲突时先报告。主聊天是否输入 `@auto` 与成员选档独立。
+
+- 原生子代理可用 `bridge_dispatch(action="plan_only", target="codex", model=目标模型, prompt=该成员的任务)`。把返回的 `plan.spawnArgs` 原样传给 `spawn_agent`，并提供 `task_name`、适用角色和完整任务消息。旧接口 `bridge_plan_dispatch` 的字段在返回值顶层。
+- Bridge 成员把同一个 `planId` 传给 `create_task` 或直接执行，续跑使用原 `taskId`。同一任务的同一步骤、重试和唤醒复用原决定。新成员、新步骤和分叉各自选档。一个 `planId` 只绑定一个任务。
+- 复核时查看 `effortRouting.source` 与选定档位。只在执行器提供记录时报告实际档位。
 
 ## 大团队与逐任务 Boost
 

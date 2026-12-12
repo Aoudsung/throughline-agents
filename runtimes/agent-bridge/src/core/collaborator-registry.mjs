@@ -154,8 +154,15 @@ function mergeLegacySessionFiles(projectRoot) {
 export function loadCollaboratorPolicy(projectRoot, { fallbackToLegacy = true } = {}) {
   const root = resolveProjectRoot(projectRoot);
   if (!root) return null;
-  const regPath = collaboratorsRegistryPath(root);
-  const direct = readCollaborators(regPath);
+  // Workers often start in a package directory. Keep the repository policy
+  // until a nested policy or a distinct repository boundary is reached.
+  let dir = root, regPath, direct;
+  for (;;) {
+    regPath = collaboratorsRegistryPath(dir);
+    direct = readCollaborators(regPath);
+    if (direct || fs.existsSync(path.join(dir, ".git")) || path.dirname(dir) === dir) break;
+    dir = path.dirname(dir);
+  }
   if (direct) {
     const mergedAliases = {
       ...defaultAliasMap(),
@@ -199,11 +206,14 @@ export function loadCollaboratorPolicy(projectRoot, { fallbackToLegacy = true } 
 export function saveCollaboratorPolicy(projectRoot, payload) {
   const root = resolveProjectRoot(projectRoot);
   if (!root) throw new Error("projectRoot is required to save collaborators.json");
+  const regPath = collaboratorsRegistryPath(root);
+  const previous = readCollaborators(regPath) || {};
+  payload = { ...previous, ...payload };
   const modelCatalog = payload?.modelCatalog;
   if (modelCatalog !== undefined) validateModelCatalog(modelCatalog, payload);
-  const regPath = collaboratorsRegistryPath(root);
   fs.mkdirSync(path.dirname(regPath), { recursive: true });
   const normalized = {
+    ...previous,
     schemaVersion: 1,
     collaborationPolicyVersion:
       payload?.collaborationPolicyVersion || `collab_${new Date().toISOString().slice(0, 10)}`,
@@ -224,6 +234,8 @@ export function saveCollaboratorPolicy(projectRoot, payload) {
     },
     explicitPiRoutes: sanitizeExplicitPiRoutes(payload?.explicitPiRoutes, payload?.modelAliases),
     ...(modelCatalog === undefined ? {} : { modelCatalog }),
+    ...Object.fromEntries(["effortRoutingPolicy", "supportedEffortsByModel", "forbiddenExecutorModels"]
+      .filter(key => Object.hasOwn(payload, key)).map(key => [key, payload[key]])),
     pinnedSessions: {
       pi: {},
       antigravity: {},

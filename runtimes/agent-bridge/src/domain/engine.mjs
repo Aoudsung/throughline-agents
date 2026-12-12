@@ -560,6 +560,10 @@ export class BridgeEngine {
             { planId: effectivePlanId }
           );
         }
+        if (dispatchPlan.boundTaskId && dispatchPlan.boundTaskId !== id) {
+          throw new BridgeUserError(REASONS.DISPATCH_PLAN_MISMATCH,
+            "This plan is already bound to another task. Use its taskId to resume or plan the new assignment.");
+        }
         if (dispatchPlan.selectedAgent && assignedTo && assignedTo !== dispatchPlan.selectedAgent) {
           throw new BridgeUserError(
             REASONS.DISPATCH_PLAN_MISMATCH,
@@ -659,6 +663,10 @@ export class BridgeEngine {
                 selectedRole: dispatchPlan.selectedRole || null,
                 selectedModel: dispatchPlan.selectedModel || null,
                 selectedEffort: dispatchPlan.selectedEffort || null,
+                effortSource: dispatchPlan.effortSource || null,
+                effortReason: dispatchPlan.effortReason || null,
+                fixedEffort: dispatchPlan.fixedEffort || null,
+                executor: dispatchPlan.executor || null,
                 sessionMode: dispatchPlan.sessionMode || null,
                 targetSessionId: dispatchPlan.targetSessionId || null,
                 selectionReason: dispatchPlan.selectionReason || null,
@@ -797,6 +805,12 @@ export class BridgeEngine {
       });
       this.repos.putMandate(mandate);
 
+      // Bind the decision atomically with the worker. A sibling needs its own plan.
+      if (dispatchPlan) {
+        const entry = this.getContext(`dispatch_plans:${effectivePlanId}`);
+        this.repos.putContext({ ...entry,
+          value: JSON.stringify({ ...dispatchPlan, boundTaskId: savedTask.id }), updated_at: now });
+      }
       // Automatically subscribe shared tasks to their primary thread for zero-LLM Router fan-out
       if (
         !isBlindIsolated(mandate) &&
@@ -838,6 +852,7 @@ export class BridgeEngine {
     modelSource = "caller_declared",
     strictModel = true,
     customAliases = null,
+    effortEvidence = null,
     actualEffort = null,
     actualChannel = null,
   }) {
@@ -931,11 +946,8 @@ export class BridgeEngine {
             task.metadata?.channel ||
             null,
           actualModel: newActualModel || actualModel || task.actual_model || null,
-          actualEffort:
-            actualEffort ||
-            task.metadata?.executionObserved?.actualEffort ||
-            task.metadata?.effort ||
-            null,
+          actualEffort: actualEffort || task.metadata?.executionObserved?.actualEffort || null,
+          ...(actualEffort && { effortEvidence: effortEvidence || modelSource || "runtime_reported" }),
           selectionReason:
             task.metadata?.executionObserved?.selectionReason ||
             task.metadata?.dispatchSelection?.selectionReason ||
@@ -1998,16 +2010,7 @@ export class BridgeEngine {
   }
 
   validHostReceipt(receipt, route) {
-    if (!route || receipt?.accepted !== true || receipt.targetSessionId !== route.target_session_id) return false;
-    const evidence = receipt.evidence;
-    if (route.driver === 'cli_resume') return evidence?.provider === 'codex' && evidence.sessionId === route.target_session_id && evidence.status === 'completed';
-    if (route.driver === 'antigravity_desktop') return evidence?.provider === 'antigravity' && evidence.transport === 'agentapi' && evidence.status === 'accepted' && evidence.sessionId === route.target_session_id;
-    if (route.driver === 'claude_desktop') return evidence?.provider === 'claude-code' && evidence.transport === 'desktop_inbox' && evidence.status === 'accepted' && evidence.sessionId === route.target_session_id && Boolean(evidence.messageId) && (!route.model || evidence.model === route.model) && (!route.effort || evidence.effort === route.effort);
-    if (route.driver === 'claude_cli' || route.driver === 'agy_cli') {
-      return evidence?.provider === route.to_agent && evidence.sessionId === route.target_session_id &&
-        (route.driver === 'claude_cli' ? evidence.status === 'success' : evidence.status === 'SUCCESS');
-    }
-    return typeof receipt.turnId === 'string' && Boolean(receipt.turnId);
+    return memberTransport.validHostReceipt(receipt, route);
   }
 
   recordWakeupFailure(taskId, messageIds = [], errorMsg = "wakeup_failed", toAgent = null) {
@@ -2968,13 +2971,28 @@ export class BridgeEngine {
       for (const task of targets) {
         const prevMap = task.metadata?.sessionPrefixContract || {};
         const prevAgent = prevMap[agent] || {};
+        const scoped = !taskId && targets.length > 1 ? { ...cleaned } : cleaned;
+        if (scoped !== cleaned) {
+          // Several tasks can share a session. Its prefix may be refreshed, but
+          // a session-only report cannot assign a decision to an arbitrary task.
+          delete scoped.effort;
+          delete scoped.effortRouting;
+        }
         const nextAgent = {
           ...prevAgent,
-          ...cleaned,
+          ...scoped,
           ...(sessionId ? { sessionId } : {}),
         };
+        const decision = scoped.effortRouting;
         const nextMeta = {
           ...(task.metadata || {}),
+          ...(decision?.effort && {
+            effort: decision.effort,
+            effortRouting: decision,
+            ...(task.metadata?.effort !== decision.effort && task.metadata?.executionObserved && {
+              executionObserved: { ...task.metadata.executionObserved, actualEffort: null },
+            }),
+          }),
           sessionPrefixContract: {
             ...prevMap,
             [agent]: nextAgent,

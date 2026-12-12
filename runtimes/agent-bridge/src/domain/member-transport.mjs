@@ -271,6 +271,19 @@ export function notifyWorkRunStep(engine, { task, run, step, member }) {
   });
 }
 
+export function validHostReceipt(receipt, route) {
+  if (!route || receipt?.accepted !== true || receipt.targetSessionId !== route.target_session_id) return false;
+  const evidence = receipt.evidence;
+  if (route.driver === "cli_resume") return evidence?.provider === "codex" && evidence.sessionId === route.target_session_id && evidence.status === "completed";
+  if (route.driver === "antigravity_desktop") return evidence?.provider === "antigravity" && evidence.transport === "agentapi" && evidence.status === "accepted" && evidence.sessionId === route.target_session_id;
+  if (route.driver === "claude_desktop") return evidence?.provider === "claude-code" && evidence.transport === "desktop_inbox" && evidence.status === "accepted" && evidence.sessionId === route.target_session_id && Boolean(evidence.messageId) && (!route.model || evidence.model === route.model) && (!route.effort || evidence.effort === route.effort);
+  if (route.driver === "claude_cli" || route.driver === "agy_cli") {
+    return evidence?.provider === route.to_agent && evidence.sessionId === route.target_session_id &&
+      (route.driver === "claude_cli" ? evidence.status === "success" : evidence.status === "SUCCESS");
+  }
+  return typeof receipt.turnId === "string" && Boolean(receipt.turnId);
+}
+
 export function workRunStepWakeup(engine, task, run, step) {
   const member = run.members.find(item => item.memberId === step.memberId);
   const target = member && memberBinding(engine, task, run, member);

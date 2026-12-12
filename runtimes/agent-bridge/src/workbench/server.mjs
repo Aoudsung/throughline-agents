@@ -21,7 +21,10 @@ const WORK_MODES = ['auto', 'single', 'parallel', 'investigate', 'milestone'];
 const COLLABORATION_MODES = ['auto', 'boost', 'swarm', 'teamwork'];
 const now = () => new Date().toISOString();
 const publicDir = fileURLToPath(new URL('./public/', import.meta.url));
-const STATIC = { '/': ['index.html','text/html'], '/index.html': ['index.html','text/html'], '/app.js': ['app.js','text/javascript'], '/styles.css': ['styles.css','text/css'] };
+const STATIC = {
+  '/estuary.svg': ['estuary.svg','image/svg+xml'],
+  '/language.js': ['language.js','text/javascript'],
+  '/': ['index.html','text/html'], '/index.html': ['index.html','text/html'], '/app.js': ['app.js','text/javascript'], '/styles.css': ['styles.css','text/css'] };
 const BODY_LIMIT = 128 * 1024;
 function validateObject(body, allowed) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw fail('INVALID_BODY', 'Expected a JSON object');
@@ -52,7 +55,15 @@ function send(res, status, value) {
   res.end(JSON.stringify(value));
 }
 function summarizeOperation(op) {
-  return { ...op, result: op.result ? { ok: op.result.ok ?? null, queuedInBridge: op.result.queuedInBridge ?? false, simulated: op.result.simulated ?? false, taskCompleted: op.result.taskCompleted ?? null } : null, error: op.error ? { code: op.error.code, message: op.error.message?.slice(0,1200) } : null };
+  const result = op.result ? {
+    ok: op.result.ok ?? null,
+    queuedInBridge: op.result.queuedInBridge ?? false,
+    simulated: op.result.simulated ?? false,
+    taskCompleted: op.result.taskCompleted ?? null,
+    ...(op.result.effortRouting && { effortRouting: op.result.effortRouting }),
+    ...(op.result.actualEffort && { actualEffort: op.result.actualEffort, effortEvidence: op.result.effortEvidence || null }),
+  } : null;
+  return { ...op, result, error: op.error ? { code: op.error.code, message: op.error.message?.slice(0,1200) } : null };
 }
 function operationError(error) { return { code: error.code || 'INTERNAL_ERROR', message: error.message, ...(error.details ? { details: error.details } : {}) }; }
 
@@ -190,7 +201,17 @@ export async function createWorkbench({ project, bridgeDb, port = 0, demo = fals
   }
   async function message(body) {
     validateObject(body, ['taskId','fromAgent','toAgent','replyTo','subject','content','resolveHandback','decisionId','eventId']);
-    const taskId = string(body,'taskId',true,300), fromAgent = agent(body.fromAgent), content = string(body,'content',true,64000);
+    const taskId = string(body,'taskId',true,300), content = string(body,'content',true,64000);
+    const decisionId = string(body, 'decisionId', false, 300);
+    if (decisionId) {
+      const eventId = string(body, 'eventId', true, 300);
+      if (demo) return reader.answerTaskDecision(taskId, decisionId, content);
+      const scopedTask = requireScope(reader.rawTask(taskId));
+      const result = await providerCall('codex', 'bridge_answer_task_decision', { taskId, decisionId, eventId, answer: content }, undefined, scopedTask.from_agent || 'codex');
+      if (result.ok === false) throw fail(result.errorCode || 'ANSWER_FAILED', result.error || 'Answer could not be saved', 409, result);
+      return { receipt: result.result, decisionId };
+    }
+    const fromAgent = agent(body.fromAgent);
     const toAgent = body.toAgent === undefined ? undefined : agent(body.toAgent), replyTo = string(body,'replyTo',false,300), subject = string(body,'subject',false,300);
     if (body.resolveHandback !== undefined && typeof body.resolveHandback !== 'boolean') throw fail('INVALID_FIELD', 'resolveHandback must be a boolean');
     if (!toAgent && !replyTo) throw fail('RECIPIENT_REQUIRED', 'toAgent or replyTo is required');
@@ -209,14 +230,7 @@ export async function createWorkbench({ project, bridgeDb, port = 0, demo = fals
     }
     const scopedTask = requireScope(reader.rawTask(taskId));
     if (reader.task(taskId).collaboration) throw fail('COLLABORATION_INSTRUCTION_REQUIRED', 'Use the collaboration instruction action to reach the bound Lead', 409);
-    const decisionId = string(body, 'decisionId', false, 300);
-    if (decisionId) {
-      const eventId = string(body, 'eventId', true, 300);
-      const result = await providerCall('codex', 'bridge_answer_task_decision', { taskId, decisionId, eventId, answer: content }, undefined, scopedTask.from_agent || 'codex');
-      if (result.ok === false) throw fail(result.errorCode || 'ANSWER_FAILED', result.error || 'Answer could not be saved', 409, result);
-      return { receipt: result.result, decisionId };
-    }
-    if (body.resolveHandback && scopedTask.metadata?.protocolVersion === 2) throw fail('DECISION_REQUIRED', 'Select the specific pending decision to answer', 409);
+    if (body.resolveHandback && (scopedTask.metadata?.protocolVersion === 2 || scopedTask.metadata?.workflow)) throw fail('DECISION_REQUIRED', 'Select the specific pending decision to answer', 409);
     if (replyTo) reader.database('bridge', db => {
       const parent = db.prepare('SELECT task_id FROM messages WHERE id=?').get(replyTo);
       if (!parent || parent.task_id !== taskId) throw fail('REPLY_BINDING_MISMATCH','Reply must belong to the selected task');
@@ -228,8 +242,8 @@ export async function createWorkbench({ project, bridgeDb, port = 0, demo = fals
   }
   function dispatch(taskId, body) {
     validateObject(body, ['effort','timeoutSeconds']);
-    const effort = body.effort || 'low', timeoutSeconds = body.timeoutSeconds ?? 120;
-    if (!EFFORTS.includes(effort)) throw fail('INVALID_EFFORT','Unknown effort');
+    const effort = body.effort || undefined, timeoutSeconds = body.timeoutSeconds ?? 120;
+    if (effort !== undefined && !EFFORTS.includes(effort)) throw fail('INVALID_EFFORT','Unknown effort');
     if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 600) throw fail('INVALID_TIMEOUT','timeoutSeconds must be between 1 and 600');
     const task = demo ? reader.rawTask(taskId) : requireScope(reader.rawTask(taskId));
     const collaboration = reader.task(taskId).collaboration;
@@ -251,11 +265,20 @@ export async function createWorkbench({ project, bridgeDb, port = 0, demo = fals
         let result;
         if (demo) result = { ok: true, simulated: true, taskCompleted: false, note: 'Fictional demonstration; no model was invoked or task completed' };
         else {
-          const args = { taskId, prompt: task.prompt, model: requiredModel, cwd: project, effort, timeoutMs: timeoutSeconds * 1000, completeTaskOnExit: false };
-          const tool = { codex: 'codex_exec', 'claude-code': 'claude_exec', antigravity: 'antigravity_exec' }[assignedTo];
-          if (assignedTo !== 'claude-code') args.requiredModel = requiredModel;
-          if (assignedTo === 'antigravity') args.backend = 'cli';
-          result = await providerCall(assignedTo, tool, args, timeoutSeconds * 1000 + 10000, agent(task.from_agent));
+          const args = { taskId, prompt: task.prompt, model: requiredModel, cwd: project, ...(effort !== undefined && { effort }), timeoutMs: timeoutSeconds * 1000, completeTaskOnExit: false };
+          const pi = task.metadata?.executor === 'pi' || task.metadata?.channel === 'pi_task_explicit';
+          const caller = agent(task.from_agent);
+          const deadline = timeoutSeconds * 1000 + 55000;
+          if (pi) {
+            delete args.completeTaskOnExit;
+            args.sessionMode = 'task_explicit';
+            result = await providerCall('codex', 'pi_exec', args, deadline, caller);
+          } else {
+            const tool = { codex: 'codex_exec', 'claude-code': 'claude_exec', antigravity: 'antigravity_exec' }[assignedTo];
+            if (assignedTo !== 'claude-code') args.requiredModel = requiredModel;
+            if (assignedTo === 'antigravity') args.backend = 'cli';
+            result = await providerCall(assignedTo, tool, args, deadline, caller);
+          }
         }
         op.result = result;
         op.state = result.ok === false ? 'failed' : 'succeeded';
@@ -353,7 +376,7 @@ export async function createWorkbench({ project, bridgeDb, port = 0, demo = fals
       if (req.method === 'GET') {
         let value;
         if (url.pathname === '/api/snapshot') { value = reader.snapshot(); value.operations = [...operations.values()].reverse().map(summarizeOperation); value.control.activeOperations = inFlight.size; }
-        else if (url.pathname === '/api/capabilities') value = { providers: AGENTS.map(id => ({ id, executableAvailable: demo ? false : Boolean(resolveBinary({codex:'codex','claude-code':'claude',antigravity:'agy'}[id],{codex:'CODEX_BIN','claude-code':'CLAUDE_BIN',antigravity:'AGY_BIN'}[id])), authentication: 'not-verified' })), controlsAvailable: true, routerModesAvailable: ROUTER_MODES, dispatchAvailable: true, workRunsAvailable, collaborationAvailable: true, collaborationLeadAgent: leadAgent, limits: { pageDefault:30, pageMaximum:100, sourceMaximum:64000, bodyBytes:BODY_LIMIT, timeoutSeconds:600 }, ...(demo ? { simulated:true } : {}) };
+        else if (url.pathname === '/api/capabilities') value = { providers: AGENTS.map(id => ({ id, executableAvailable: demo ? false : Boolean(resolveBinary({codex:'codex','claude-code':'claude',antigravity:'agy'}[id],{codex:'CODEX_BIN','claude-code':'CLAUDE_BIN',antigravity:'AGY_BIN'}[id])), authentication: 'not-verified' })), controlsAvailable: true, routerModesAvailable: ROUTER_MODES, dispatchAvailable: true, dispatchEfforts: EFFORTS, workRunsAvailable, collaborationAvailable: true, collaborationLeadAgent: leadAgent, limits: { pageDefault:30, pageMaximum:100, sourceMaximum:64000, bodyBytes:BODY_LIMIT, timeoutSeconds:600 }, ...(demo ? { simulated:true } : {}) };
         else if (url.pathname === '/api/source') value = reader.source(url.searchParams);
         else if (/^\/api\/operations\/[^/]+$/.test(url.pathname)) { value = operations.get(decodeURIComponent(url.pathname.split('/').at(-1))); if (!value) throw fail('NOT_FOUND','Operation not found',404); }
         else if (/^\/api\/tasks\/[^/]+\/board$/.test(url.pathname)) {
@@ -366,7 +389,7 @@ export async function createWorkbench({ project, bridgeDb, port = 0, demo = fals
             limit: Math.max(1, numberParam(url.searchParams.get('limit'), 30, 100)),
           });
         }
-        else if (/^\/api\/tasks\/[^/]+$/.test(url.pathname)) { const id = decodeURIComponent(url.pathname.split('/').at(-1)); value = reader.task(id); if (value.collaboration) requireScope(reader.rawTask(id)); const operation = [...operations.values()].reverse().find(o => o.taskId === id); value.operation = operation ? summarizeOperation(operation) : null; }
+        else if (/^\/api\/tasks\/[^/]+$/.test(url.pathname)) { const id = decodeURIComponent(url.pathname.split('/').at(-1)); value = reader.task(id); if (!demo && value.collaboration) requireScope(reader.rawTask(id)); const operation = [...operations.values()].reverse().find(o => o.taskId === id); value.operation = operation ? summarizeOperation(operation) : null; }
         else if (/^\/api\/(tasks|messages|patches|validations|evidence|activity)$/.test(url.pathname)) value = reader.list(url.pathname.slice(5),url.searchParams);
         else throw fail('NOT_FOUND','Endpoint not found',404);
         send(res,200,value); return;

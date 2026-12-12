@@ -374,3 +374,91 @@ test("authorized exact wakeup reports host acceptance, inbox consumption, pause 
   await receipt(author, taskId, "candidate", 2);
   assert.equal((await status()).nextAction.resumeTargets[0].stepVersion, 2);
 });
+
+test("Teamwork successor takes the outstanding Lead check, and can reopen an earlier Lead receipt", async t => {
+  for (const afterDelivery of [false, true]) {
+    const {cwd,connect}=workspace(t);
+    const lead=connect("original","lead");
+    const successor=connect("successor","lead");
+    const opened=await lead.call("collaborate",{action:"open",mode:"teamwork",objective:"Audit timing evidence",cwd,eventId:"open"});
+    const {taskId}=opened;
+    const common={taskId,runId:taskId};
+    const approval={type:"existing_authorization",sourceRefs:[opened.intake.sourceRef],successCriteria:["Match the budget"]};
+    const plan=await lead.call("collaborate",{action:"approve",taskId,eventId:"approve",approval,specification:{
+      route:"research",milestones:[{id:"audit",title:"Timing",objective:"Audit timing",deliverable:"Report",acceptance:"Match the budget"}],
+    }});
+    const peers=new Map(), bindings={};
+    for(const {memberId} of plan.roleBriefs.filter(role=>role.memberId!=="lead")){
+      const id="child-"+memberId;
+      const peer=connect(memberId);
+      await createTask(lead,cwd,id,memberId,{collaborationTaskId:taskId,deliveryMode:"read_only"});
+      await peer.call("claim_task",{taskId:id,collaborationTaskId:taskId});
+      bindings[memberId]={taskId:id};
+      peers.set(memberId,peer);
+    }
+    const started=await lead.call("collaborate",{action:"start",taskId,eventId:"start",bindings});
+    const stages=started.run.steps.slice(0,-1);
+    for (const step of stages) await receipt(peers.get(step.memberId),taskId,step.stepId);
+    if(afterDelivery) await receipt(lead,taskId,"lead-check");
+    const before=(await lead.call("collaborate",{action:"resume",taskId})).run;
+    const handoff=(memberId,version,error=false)=>board(lead,taskId,"handoff_lead",{
+      eventId:"handoff-"+memberId, memberId, conversationId:memberId, runVersion:version,
+    },error);
+    for(const role of [stages[0],stages.at(-1)]){
+      assert.match((await handoff(role.memberId,before.version,true)).error,/independent/);
+    }
+    await createTask(lead,cwd,"next-task","successor",{collaborationTaskId:taskId,deliveryMode:"read_only"});
+    await successor.call("claim_task",{taskId:"next-task",collaborationTaskId:taskId});
+    const added=await board(lead,taskId,"add_member",{eventId:"add",runVersion:before.version,
+      member:{agent:"codex",memberId:"successor",taskId:"next-task",conversationId:"successor"}});
+    const switched=await handoff("successor",added.version);
+    assert.equal(switched.version,added.version+1);
+    const resume=()=>successor.call("collaborate",{action:"resume",taskId});
+    if(afterDelivery){
+      const saved=await resume();
+      assert.equal(saved.run.steps.at(-1).memberId,"lead");
+      assert.equal(saved.nextAction.action,"accept_or_revise");
+      await receipt(successor,taskId,"lead-check",1,{outcome:"revise",receiptId:"new-audit",sourceRefs:["log:3"]});
+    }
+    const current=await resume();
+    assert.equal(current.nextAction.action,"lead_check");
+    assert.equal(current.nextAction.step.memberId,"successor");
+    assert.equal(current.nextAction.step.version,2);
+    assert.equal(current.run.steps[0].receipt.receiptId,before.steps[0].receipt.receiptId);
+    assert.match((await receipt(lead,taskId,"lead-check",2,{},true)).error,/does not own/);
+    const final=await receipt(successor,taskId,"lead-check",2);
+    const accepted=await successor.call("accept_task_delivery",{...common,eventId:"accept",runVersion:final.result.version,
+      requirementEvidence:current.run.requirements.map(r=>({requirementId:r.requirementId,stepId:"lead-check",
+        stepVersion:2,receiptId:"lead-check-v2",evidenceRefs:["artifact:lead-check-v2"]}))});
+    assert.equal(accepted.result.status,"completed");
+  }
+});
+
+test("new Swarm evidence reopens integration and leaves valid author results intact",async t=>{
+  const {cwd,connect}=workspace(t);
+  const lead=connect("lead","lead");
+  const {taskId}=await lead.call("collaborate",{action:"open",mode:"swarm",objective:"Audit independent sections",cwd,eventId:"open"});
+  const tracks=["a","b"].map(id=>({id,title:id,objective:id,deliverable:"Output "+id,acceptance:"Check "+id}));
+  const {roleBriefs}=await lead.call("collaborate",{action:"plan",taskId,specification:{tracks},eventId:"plan"});
+  const peers=new Map(), bindings={};
+  for(const role of roleBriefs.filter(r=>r.memberId!=="lead")){
+    const id="child-"+role.memberId;
+    const peer=connect(role.memberId);
+    await createTask(lead,cwd,id,role.memberId);
+    await peer.call("claim_task",{taskId:id,collaborationTaskId:taskId});
+    bindings[role.memberId]={taskId:id};
+    peers.set(role.memberId,peer);
+  }
+  const {run}=await lead.call("collaborate",{action:"start",taskId,eventId:"run",bindings});
+  for(const step of run.steps.slice(0,-1)) await receipt(peers.get(step.memberId),taskId,step.stepId);
+  const previous=(await board(lead,taskId,"status")).run;
+  const added=await board(lead,taskId,"add_track",{eventId:"add",runVersion:previous.version,
+    track:{stepId:"extra",memberId:"track-a",description:"Verify unit conversion",dependsOn:["track-a"]}});
+  assert.deepEqual(added.readySteps,["extra"]);
+  const extra=await receipt(peers.get("track-a"),taskId,"extra");
+  assert.deepEqual(extra.result.readySteps,["swarm-integrate"]);
+  const state=(await board(lead,taskId,"status")).run;
+  assert.equal(state.steps.find(s=>s.stepId==="swarm-integrate").version,2);
+  assert.equal(state.steps.find(s=>s.stepId==="track-b").version,1);
+  assert.equal(state.steps.find(s=>s.stepId==="lead-check").receipt,null);
+});

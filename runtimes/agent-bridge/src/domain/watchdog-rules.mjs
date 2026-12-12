@@ -283,7 +283,7 @@ export function detectNeedsReviewEvidenceUsage(
   { nowIso = new Date().toISOString() } = {}
 ) {
   const flaggedSet =
-    needsReviewIds instanceof Set ? needsReviewIds : new Set(needsReviewIds || []);
+    new Set(Array.from(needsReviewIds || [], String));
   if (flaggedSet.size === 0) return [];
 
   const alerts = [];
@@ -300,7 +300,7 @@ export function detectNeedsReviewEvidenceUsage(
     // Also extract explicit record tokens (e.g. E-001, C-002, D-003, H-001, Idea-001) mentioned in task prompt
     const promptMatches =
       String(task.prompt || "").match(/\b(?:E|C|D|H|A|M|F|X|L|Idea)-\d{2,4}\b/g) || [];
-    const allRefs = [...new Set([...cited, ...promptMatches])];
+    const allRefs = [...new Set([...cited, ...promptMatches].map(String))];
     const staleRefs = allRefs.filter((id) => flaggedSet.has(id));
     if (staleRefs.length === 0) continue;
 
@@ -314,7 +314,7 @@ export function detectNeedsReviewEvidenceUsage(
       kind: "stale_upstream_evidence",
       taskId: task.id,
       staleRecordIds: staleRefs,
-      summary: `Active task '${task.id}' depends on research-memory record(s) marked 'needs_review': [${staleRefs.join(", ")}].`,
+      summary: `Active task '${task.id}' depends on research-memory record(s) requiring recheck: [${staleRefs.join(", ")}].`,
       createdAt: nowIso,
     });
   }
@@ -362,32 +362,30 @@ export function detectZeroDeltaDiscussionSpin(
     byTask.get(m.task_id).push(m);
   }
 
-  const hasArtifactOrDelta = (m) => {
+  const hasArtifactOrDelta = (m, seen) => {
     const delta = m.metadata?.epistemicDelta;
     const explicitDelta =
       Boolean(delta) &&
       delta !== "none" &&
       !(typeof delta === "object" && delta.advanced === false);
-    const hasPointers = Boolean(
-      (Array.isArray(m.metadata?.sourceRecordIds) && m.metadata.sourceRecordIds.length > 0) ||
-        m.metadata?.patchId ||
-        m.metadata?.validationId ||
-        m.metadata?.diagnosticRef
-    );
-    return explicitDelta || hasPointers;
+    const pointers = [
+      ...(Array.isArray(m.metadata?.sourceRecordIds) ? m.metadata.sourceRecordIds.map(id => "record:" + id) : []),
+      ...["patchId", "validationId", "diagnosticRef"].filter(key => m.metadata?.[key]).map(key => key + ":" + m.metadata[key]),
+    ];
+    const fresh = pointers.some(ref => !seen.has(ref));
+    for (const ref of pointers) seen.add(ref);
+    return explicitDelta || fresh;
   };
 
   const alerts = [];
   for (const [taskId, list] of byTask.entries()) {
     if (list.length < threshold) continue;
     const sorted = [...list].sort((a, b) => Number(a.seq || 0) - Number(b.seq || 0));
+    const seen = new Set();
     const zeroDeltaIds = [];
-    for (let i = sorted.length - 1; i >= 0; i--) {
-      if (!hasArtifactOrDelta(sorted[i])) {
-        zeroDeltaIds.unshift(sorted[i].id);
-      } else {
-        break;
-      }
+    for (const message of sorted) {
+      if (hasArtifactOrDelta(message, seen)) zeroDeltaIds.length = 0;
+      else zeroDeltaIds.push(message.id);
     }
     if (zeroDeltaIds.length >= threshold) {
       const dedupeKey = sha256Hex(

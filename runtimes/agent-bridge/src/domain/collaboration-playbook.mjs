@@ -1,12 +1,20 @@
 import { normalizeComparisonProtocol } from "./comparison-evidence.mjs";
-import { WORKLOAD_TYPES } from "./dispatch-planner.mjs";
+import { WORKLOAD_TYPES } from "./workloads.mjs";
 
 const modes = new Set(["auto", "boost", "swarm", "teamwork"]);
-const boostRoutes = new Set(["coding", "investigation"]);
-const teamworkRoutes = new Set(["general", "light_engineering", "document_review", "informal_math", "team_math", "lean4"]);
+const boostRoutes = new Set(["coding", "investigation", "improvement"]);
+
+function boostRoute(objective) {
+  // Intent chooses the deliverable. Permissions still come exclusively from the caller.
+  if (/\b(?:read[ -]only|do not (?:change|edit|modify|implement)|without (?:changes|editing|modifying))\b|只读|只(?:做)?分析|不(?:要|用|得)?(?:修改|改动|改代码|实现)/iu.test(objective)) return "investigation";
+  if (/\b(?:implement|patch|refactor|code|fix|repair)\b|实现|改代码|重构|修复|修好/iu.test(objective)) return "coding";
+  if (/\b(?:improve|refine|rewrite|strengthen|polish|redesign)\b|改进|优化|完善|改写|打磨|提升|润色/iu.test(objective)) return "improvement";
+  return "investigation";
+}
+const teamworkRoutes = new Set(["general", "research", "light_engineering", "document_review", "informal_math", "team_math", "lean4"]);
 const namePattern = /^[a-z][a-z0-9-]{0,47}$/;
-const namedMode = /^\s*(?:please\s+)?(?:use|start|run|launch|采用|启用|使用|启动)\s*(boost|swarm|teamwork)(?=\s|$|[,，、:：;；。.!])/i;
-const commandPrefix = /^\s*(?:\[\/([a-z]+)\]\\?\(slashCommand;\1\\?\)|[/$]([a-z]+))(?=\s|$|[:：])\s*[:：]?\s*/i;
+const namedMode = /^\s*(?:please\s+)?(?:use|start|run|launch|采用|启用|使用|启动)\s*(?:codex_)?(boost|swarm|teamwork)(?=\s|$|[,，、:：;；。.!])/i;
+const commandPrefix = /^\s*(?:\[\/((?:codex_)?(?:boost|swarm|teamwork))\]\\?\(slashCommand;\1\\?\)|[/$]((?:codex_)?(?:boost|swarm|teamwork)))(?=\s|$|[:：])\s*[:：]?\s*/i;
 
 
 const strategyClauseBoundary = /[。！？!?；;\n]|\.(?=\s|$)/u;
@@ -51,7 +59,7 @@ function requestedDirective(clauses, patterns) {
 }
 
 function collaborationStrategy(objective) {
-  const clauses = objective.replace(/\[\/boost\]\\?\(slashCommand;boost\\?\)/giu, "/boost")
+  const clauses = objective.replace(/\bcodex_(boost|teamwork|swarm)\b/giu, "$1").replace(/\[\/boost\]\\?\(slashCommand;boost\\?\)/giu, "/boost")
     .split(strategyClauseBoundary).map(clause => clause.trim()).filter(Boolean);
   const team = requestedDirective(clauses, teamDirectives);
   const boost = requestedDirective(clauses, boostDirectives);
@@ -90,7 +98,7 @@ function id(value, field) {
 
 function chooseExplicit(prompt) {
   const match = commandPrefix.exec(prompt);
-  const mode = (match?.[1] ?? match?.[2])?.toLowerCase();
+  const mode = (match?.[1] ?? match?.[2])?.toLowerCase().replace(/^codex_/, "");
   return modes.has(mode) && mode !== "auto" ? { mode, prefix: match[0] } : null;
 }
 
@@ -126,6 +134,7 @@ export function parseCollaborationIntent(originalPrompt, mode = "auto") {
 }
 
 const teamworkChecks = {
+  research: "Reconstruct the decision from the original question, predeclared predictions, matched controls and current observations. Identify scope limits and any result that reverses the action. Flag missing or invalid measurements explicitly.",
   general: "Independently reproduce the checks that control delivery. Trace material claims to primary evidence, look for counterexamples and conflicting handoffs, and verify the integrated deliverable through its intended entry point.",
   light_engineering: "Perform a focused review of the diff and replay the relevant user-facing check. Check compatibility and failure cases inside the approved scope. Record commands, outputs, and exit status.",
   document_review: "Audit the delivered document against the source material. Verify citations, exact wording where it matters, calculations, internal consistency, and unresolved claims. Return a source-grounded verdict.",
@@ -135,6 +144,9 @@ const teamworkChecks = {
 };
 
 const milestoneChecks = {
+  research: [
+    ["discriminate", "Write a competing prediction before inspecting the author's explanation. Replay the decisive observation under the same controls. State what changes, what is ruled out and what remains undecidable. A missing prerequisite requires a counterexample or a hold, never a pass."],
+  ],
   general: [
     ["correctness", "Review correctness and interface assumptions. Run the relevant approved workflow checks once and report the exact output."],
     ["challenge", "Seek a concrete failure, conflicting input, or counterexample against this milestone's current version. Replay any existing unresolved case."],
@@ -231,7 +243,11 @@ function distinct(tracks, { independent = false, field = "tracks" } = {}) {
 }
 
 function trackList(value, field, independent = false) {
-  return distinct(list(value, field).map(track => normalizeTrack(track, field)), { independent, field });
+  return distinct(list(value, field).map(track => {
+    const entry = normalizeTrack(track, field);
+    if (independent && track.mode === "boost") entry.mode = "boost";
+    return entry;
+  }), { independent, field });
 }
 
 function milestoneList(value) {
@@ -266,10 +282,12 @@ function briefFor(track, context) {
 }
 
 function boostReviewBrief(brief, authorStepId, route) {
-  const check = route === "coding"
-    ? "Reproduce the relevant user-facing behavior against the candidate. Try a failure case, inspect the current revision, and record actual commands, outputs, and exit results."
-    : "Follow important claims to their primary sources. Reproduce the decisive observation, check missing evidence and plausible alternatives, and state which observation distinguishes them.";
-  return `${brief}\n\nYour challenge assignment is read-only. The candidate brief above describes the author's scope. Fresh challenger for ${authorStepId}. Read the original request and form a check before reading the candidate receipt. Then read its current version and evidence. ${check} Submit a specific counterexample and cite the author step when the candidate fails. The current author applies the repair within their existing scope. Replay the failed check on the revised candidate and cite the current evidence before delivering your verdict.`;
+  const check = {
+    coding: "Replay the user path and a plausible failure case. Record the input, expected and actual result and the tested revision.",
+    improvement: "Construct a concrete alternative to the weakest part. Compare it with the candidate under the same criterion, including one way the change could make things worse.",
+    investigation: "Name the strongest rival explanation and an observation that would distinguish it. Check that observation at the original source.",
+  }[route];
+  return `Read-only challenge of ${authorStepId}. Form your check from the original request before judging the proposed answer.\n\n${brief}\n\n${check} Report a failed requirement as a counterexample with evidence. For an optional improvement, show the actual replacement and the tradeoff. Only the owner changes the candidate. On retest, replay the original failure against the new version. State any remaining limit.`;
 }
 
 function planningBrief(intent, route) {
@@ -280,12 +298,14 @@ function planningBrief(intent, route) {
       "The current Lead must resolve the user's actual deliverables, approved scope, success conditions, and dependencies from available project context.",
       "Author named deliverables with a distinct objective, artifact or finding, observable check, and exclusive write roots. Use read-only roles when no write is necessary.",
       "Choose Boost for a difficult implementation or investigation, Swarm for genuinely independent simultaneous work, or Teamwork for a goal requiring approved milestones and an appropriate verdict.",
-      intent.mode === "swarm" && "Supply two or more independent real deliverables in tracks. Report if the objective cannot be split without inventing work.",
+      "Set requireChecks to true for observed reviews. A checker supplies the test and observed result, or reports a concrete blocker.",
+      intent.mode === "boost" && "Choose improvement for a stronger revision, investigation for a causal claim, or coding for an applicable change. Keep the original user criterion fixed.",
+      intent.mode === "swarm" && "Supply independent deliverables in tracks. Mark an individual track mode boost for early challenge. Agree on shared inputs and specify the cross-track integration check.",
       intent.mode === "teamwork" && "Supply goal-derived milestones, identify predecessor milestone IDs, and choose the route by the requested outcome.",
       intent.requestedStrategy.teamSize === "large" && "Provide broad, concrete role coverage and a feasible bound on concurrent roles. Assign unique scopes and use waves for remaining roles.",
       intent.requestedStrategy.boostScope === "substantive_tracks" && "Use Boost for each substantive assignment, including delegated integration and verdicts. Its challenger is a primitive role with no recursive Boost.",
     ].filter(Boolean),
-    specificationFields: ["mode", "route", "tracks", "milestones", "integration", "requirements", "strategy", "maxParallel", "comparisonProtocol"],
+    specificationFields: ["mode", "route", "tracks", "milestones", "integration", "requirements", "strategy", "maxParallel", "comparisonProtocol", "requireChecks"],
     ...(route && { route }),
   };
 }
@@ -294,6 +314,7 @@ export function prepareCollaboration({ objective, mode = "auto", specification =
   const intent = parseCollaborationIntent(objective, mode);
   if (specification !== null) object(specification, "specification");
   const spec = specification ?? {};
+  if (spec.requireChecks !== undefined && typeof spec.requireChecks !== "boolean") throw new Error("requireChecks must be a boolean");
   if (spec.strategy !== undefined) {
     const strategy = object(spec.strategy, "strategy");
     if (strategy.teamSize !== undefined && !["default", "large"].includes(strategy.teamSize)) throw new Error("Unknown team size strategy");
@@ -311,7 +332,7 @@ export function prepareCollaboration({ objective, mode = "auto", specification =
     ? spec.mode ?? (Array.isArray(spec.milestones) ? "teamwork" : Array.isArray(spec.tracks) ? (spec.tracks.length > 1 ? "swarm" : "boost") : "auto")
     : intent.mode;
   if (!modes.has(selected) || (spec.mode && spec.mode !== selected)) throw new Error("The authored plan conflicts with the requested collaboration mode");
-  const route = selected === "boost" ? spec.route ?? (/\b(?:implement|patch|refactor|code)\b|实现|改代码|重构|代码修复/iu.test(intent.objective) ? "coding" : "investigation")
+  const route = selected === "boost" ? spec.route ?? boostRoute(intent.objective)
     : selected === "teamwork" ? teamworkRoute(intent, spec.route) : null;
   if (selected === "boost" && !boostRoutes.has(route)) throw new Error(`Unknown Boost route: ${route}`);
   const instructions = planningBrief({ ...intent, mode: selected }, route);
@@ -338,8 +359,12 @@ export function prepareCollaboration({ objective, mode = "auto", specification =
   const boostPairs = [];
   const milestones = [];
   const inheritedBoost = intent.requestedStrategy.boostScope === "substantive_tracks";
+  const requireChecks = spec.requireChecks ?? (route === "improvement");
 
   function add(track, { stepId = track.id, memberId = stepId, kind = "work", dependsOn = [], primitive = false, memberRole = "author", brief = briefFor(track, context) } = {}) {
+    if (requireChecks && ["challenge", "review", "synthesis"].includes(kind)) {
+      brief += '\nOn delivery include check: {test, observed} for a check you performed, plus evidence references. A concrete failure goes back to its author.';
+    }
     steps.push({ stepId, memberId, kind, description: track.title, brief, dependsOn, writeRoots: track.writeRoots });
     const workload = track.workload ?? (memberRole === "orchestrator" || kind === "synthesis" ? "panoramic_design"
       : kind === "challenge" || kind === "review" ? "math_or_efficiency_audit"
@@ -352,11 +377,12 @@ export function prepareCollaboration({ objective, mode = "auto", specification =
     const authorStepId = add(track, options);
     if (!options.boost && !inheritedBoost) return authorStepId;
     const review = builtInTrack("check", `Challenge and retest ${track.title}`, "Verify the current candidate against the original assignment.", "Reproducible independent verdict on the current candidate", "State a plausible failure or alternative and cite the evidence that confirms or rules it out.");
+    const challenge = boostReviewBrief(briefFor({ ...track, writeRoots: [] }, context), authorStepId, options.boostRoute ??
+      (selected === "boost" ? route : track.writeRoots.length ? "coding" : "investigation"));
     const reviewStepId = add(review, {
       stepId: authorStepId === "candidate" && selected === "boost" ? "candidate-challenge" : `boost-check:${authorStepId}`,
       kind: "challenge", dependsOn: [authorStepId], primitive: true, memberRole: "challenger",
-      brief: boostReviewBrief(briefFor(track, context), authorStepId, options.boostRoute ??
-        (selected === "boost" ? route : track.writeRoots.length ? "coding" : "investigation")),
+      brief: route === "research" ? challenge + "\n\n" + milestoneChecks.research[0][1] : challenge,
     });
     boostPairs.push({ authorStepId, reviewStepId });
     return reviewStepId;
@@ -366,28 +392,36 @@ export function prepareCollaboration({ objective, mode = "auto", specification =
     const namespace = milestoneId ? `${milestoneId}:` : "";
     const branches = tracks.map(track => {
       const stepId = milestoneId ? `swarm-track:${namespace}${track.id}` : `track-${track.id}`;
-      return { stepId, output: substantive(track, { stepId, dependsOn: deps }) };
+      return { stepId, output: substantive(track, { stepId, dependsOn: deps, boost: track.mode === "boost" }) };
     });
-    const reviewers = [];
-    const verifierCount = Math.ceil(branches.length / 4);
+    // A finished branch can be challenged immediately. Do not make its challenger
+    // wait for unrelated work or review that same branch again in the batch.
+    const reviewers = branches.filter(item => item.output !== item.stepId).map(item => item.output);
+    const unchecked = branches.filter(item => item.output === item.stepId);
+    const verifierCount = Math.ceil(unchecked.length / 4);
     for (let group = 0; group < verifierCount; group += 1) {
-      const batch = branches.slice(Math.floor(group * branches.length / verifierCount), Math.floor((group + 1) * branches.length / verifierCount));
+      const batch = unchecked.slice(Math.floor(group * unchecked.length / verifierCount), Math.floor((group + 1) * unchecked.length / verifierCount));
       const verifier = builtInTrack("verify", "Verify independent contributions",
         `Review ${batch.map(item => item.stepId).join(", ")} using their current board receipt references. Send concrete defects to the original contributor as a counterexample, then recheck their current replacement.`,
         "A cross-check of the assigned tracks and unresolved conflicts", "Replay the decisive checks and check interface or evidence consistency. Cite the exact reviewed steps and versions.");
       reviewers.push(substantive(verifier, { stepId: `swarm-verify:${namespace}${group + 1}`, kind: "review", memberRole: "verifier", dependsOn: batch.map(item => item.output) }));
     }
-    return substantive(integration, { stepId: `swarm-integrate${milestoneId ? ":" + milestoneId : ""}`, kind: "synthesis", memberRole: "integrator", dependsOn: reviewers });
+    const merge = { ...integration, objective: integration.objective +
+      "\nUse each current author contribution and its check. Reconcile definitions, budgets and interface versions. Resolve disagreements with the smallest shared test, or state exactly what remains unresolved. Deliver one usable result." };
+    return substantive(merge, { stepId: `swarm-integrate${milestoneId ? ":" + milestoneId : ""}`, kind: "synthesis", memberRole: "integrator", dependsOn: reviewers });
   }
 
   let output;
   if (selected === "boost") {
     const tracks = spec.tracks === undefined ? [] : trackList(spec.tracks, "tracks");
     if (tracks.length > 1) throw new Error("Standalone Boost requires one candidate deliverable");
+    const [deliverable, acceptance] = {
+      coding: ["A scoped implementation or applicable proposed patch", "Reproduce the initial behavior and run the candidate check through the user entry point."],
+      investigation: ["A source-backed explanation and a credible alternative", "Show the observation that separates them and what would disprove the explanation."],
+      improvement: ["A usable revision of the original result", "Name the weakest point, show a concrete change and compare both versions on the same user criterion."],
+    }[route];
     const candidate = tracks[0] ?? builtInTrack("candidate", "Produce the first candidate", intent.objective,
-      route === "coding" ? "An applicable scoped implementation with verification evidence" : "A source-backed explanation with competing hypotheses and discriminating evidence",
-      route === "coding" ? "Reproduce the initial behavior and run the approved candidate check." : "Show observations that support the leading explanation and could disprove it.",
-      route === "coding" ? authorizedWriteRoots : []);
+      deliverable, acceptance, route === "investigation" ? [] : authorizedWriteRoots);
     output = substantive(candidate, { stepId: "candidate", boost: true });
   } else if (selected === "swarm") {
     const tracks = trackList(spec.tracks, "tracks", true);
@@ -405,17 +439,20 @@ export function prepareCollaboration({ objective, mode = "auto", specification =
     const orchestration = builtInTrack("orchestrator", "Check the milestone execution plan",
       "Check the approved footprint, intended dependency graph, ownership, evidence handoffs and available concurrency. Report missing obligations and suggest versioned changes to the Sentinel. Maintain the board as work proceeds.",
       "An execution and ownership assessment against the approved brief", "Every milestone has a concrete output, an owner and an observable exit check. Explicitly report scope and resource conflicts.");
-    const setup = substantive(orchestration, { kind: "milestone", memberRole: "orchestrator" });
+    // For research, the bound Lead owns plan verification at approval.
+    const initial = route === "research" ? [] : [substantive(orchestration, { kind: "milestone", memberRole: "orchestrator" })];
     const finished = new Map();
     for (const entry of entries) {
-      const deps = entry.dependsOn.length ? entry.dependsOn.flatMap(dep => finished.get(dep)) : [setup];
+      const deps = entry.dependsOn.length ? entry.dependsOn.flatMap(dep => finished.get(dep)) : initial;
       const firstStep = steps.length;
       const end = entry.mode === "swarm"
         ? parallel(entry.tracks, entry.id, deps, entry)
         : substantive(entry, { stepId: `milestone-${entry.id}`, ...(entry.serialGroup && { memberId: `writer-${entry.serialGroup}` }),
           kind: "milestone", dependsOn: deps, boost: entry.mode === "boost",
           boostRoute: entry.writeRoots.length ? "coding" : "investigation" });
-      const exitStepIds = milestoneChecks[route].map(([kind, instruction]) => {
+      // A fresh Boost challenge of this exact deliverable already supplies its independent check.
+      const reviewed = route === "research" && boostPairs.some(pair => pair.reviewStepId === end);
+      const exitStepIds = reviewed ? [end] : milestoneChecks[route].map(([kind, instruction]) => {
         const gate = builtInTrack(kind, `Check ${entry.title} (${kind})`,
           `${instruction} Review the current deliverable: ${entry.deliverable}`,
           `Evidence-linked ${kind} verdict on ${entry.title}`,
@@ -440,9 +477,18 @@ export function prepareCollaboration({ objective, mode = "auto", specification =
     throw new Error("Named deliverables generate conflicting step IDs. Choose distinct track or milestone names.");
   }
   const requirements = [
-    ...list(spec.requirements ?? [], "requirements").map(item => ({
-      requirementId: id(item.id, "requirement id"), description: requireText(item.description, "requirement description"), stepIds: [finalStepId],
-    })),
+    ...list(spec.requirements ?? [], "requirements").map(item => {
+      const requirement = {
+        requirementId: id(item.id, "requirement id"), description: requireText(item.description, "requirement description"), stepIds: [finalStepId],
+      };
+      if (item.milestoneId !== undefined) {
+        if (!milestones.some(milestone => milestone.id === item.milestoneId)) {
+          throw new Error(`Unknown milestone for requirement ${requirement.requirementId}`);
+        }
+        requirement.milestoneId = item.milestoneId;
+      }
+      return requirement;
+    }),
     ...constraints.map((description, index) => ({ requirementId: `user-constraint-${index + 1}`, description, stepIds: [finalStepId] })),
     ...(approval?.successCriteria ?? []).map((description, index) => ({
       requirementId: `approved-success-${index + 1}`, description, stepIds: [finalStepId],
@@ -454,7 +500,7 @@ export function prepareCollaboration({ objective, mode = "auto", specification =
   const collaboration = {
     schemaVersion: 1, mode: selected, route, originalPrompt: intent.originalPrompt, objective: intent.objective,
     brief: { objective: intent.objective, constraints, ...(approval && { ...approval }) },
-    requestedStrategy: { ...intent.requestedStrategy, maxParallel }, milestones,
+    requestedStrategy: { ...intent.requestedStrategy, maxParallel, ...(requireChecks && { requireChecks: true }) }, milestones,
     ...(comparisonProtocol && { comparisonProtocol }),
     roles: roles.map(({ brief, ...role }) => role), boostPairs, finalStepId,
   };

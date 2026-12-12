@@ -1,8 +1,6 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { pathToFileURL } from "node:url";
 import { PHASE_LABELS } from "./bridge-db.mjs";
 import {
   BridgeUserError,
@@ -14,14 +12,14 @@ import {
   areModelsEquivalent,
   inferDefaultWakeupAgent,
 } from "../domain/model.mjs";
-import { buildDispatchPlan, getExplicitPiRoute, WORKLOAD_TYPES } from "../domain/dispatch-planner.mjs";
+import { getExplicitPiRoute, WORKLOAD_TYPES } from "../domain/dispatch-planner.mjs";
 import {
   buildCollaborationRecoveryDigest,
   loadCollaboratorPolicy,
   saveCollaboratorPolicy,
 } from "./collaborator-registry.mjs";
-import { judgeTaskEffort } from "./effort-judge.mjs";
-import { isPinnedSessionInUse, launchDetachedPiWorker } from "./pi-executor.mjs";
+import { bindExistingPlan, planAssignment, readDispatchPlan } from "./dispatch-effort.mjs";
+import { launchDetachedPiWorker } from "./pi-executor.mjs";
 import { resolveCodexIpcSocketPath } from "./codex-host-driver.mjs";
 import { messageCard } from "../domain/cards.mjs";
 import {
@@ -36,10 +34,11 @@ import {
 } from "./preflight.mjs";
 import { registerResearchMemoryTools } from "./research-memory-tools.mjs";
 import { projectWorkflowDefaults } from "./project-workflow.mjs";
-import { submitWorkRunReceipt } from "../domain/work-run.mjs";
+import { submitWorkRunReceipt, validateCollaborationMemberScope } from "../domain/work-run.mjs";
 import {
   captureCollaborationIntake,
   claimCollaborationSession,
+  collaborationParent,
   collaborationWakeupRoute,
   acceptDelivery,
   configureCollaborationWakeup,
@@ -566,6 +565,7 @@ export function registerBridgeTools(
         type: "object",
         additionalProperties: false,
         properties: {
+          collaborationTaskId: { type: "string" },
           supervisedWrites: { type: "boolean" },
           taskId: { type: "string" },
           title: { type: "string" },
@@ -637,6 +637,13 @@ export function registerBridgeTools(
     const cwd = args.cwd || original?.cwd || clientWorkspace;
     const defaults = original ? { contract: {}, forbiddenOperations: [] } : projectWorkflowDefaults(cwd);
     const protocolVersion = args.protocolVersion ?? (original ? original.metadata?.protocolVersion || 1 : 2);
+    const parent = args.collaborationTaskId == null ? null :
+      collaborationParent(bridgeDb.engine, args.collaborationTaskId, cwd, actor);
+    if (parent && (collaborationIntake || args.workPlan || args.workMode || protocolVersion !== 2 ||
+        original && original.metadata?.collaborationParentId !== parent.root.id ||
+        args.fromAgent && args.fromAgent !== callerAgent)) {
+      throw new Error("Use collaborationTaskId only for a scoped protocol 2 child of this Lead");
+    }
     const workflowDefaults = Array.isArray(defaults.forbiddenOperations)
       ? defaults.forbiddenOperations
       : [];
@@ -653,6 +660,7 @@ export function registerBridgeTools(
       forbiddenOperations: [
         ...new Set([
           ...workflowDefaults,
+          ...(parent?.permissions?.forbiddenOperations ?? []),
           ...(args.forbiddenOperations
             ? [...reuseForbiddenDefaults, ...args.forbiddenOperations]
             : original?.permissions?.forbiddenOperations || []),
@@ -675,6 +683,7 @@ export function registerBridgeTools(
       permissions,
     });
 
+    if (parent) validateCollaborationMemberScope(parent.root, { cwd, permissions: preflight.consolidatedPermissionChecklist }, null, parent.permissions);
     const createTask = () => bridgeDb.createTask({
       supervisedWrites: args.supervisedWrites,
       workMode: args.workMode,
@@ -705,6 +714,7 @@ export function registerBridgeTools(
         : preflight.consolidatedPermissionChecklist,
       metadata: {
         ...args.metadata,
+        ...(parent && { collaborationParentId: parent.root.id }),
         ...(collaborationIntake && { leadThreadId: actorSessionId, coordinationOnly: true, autoSubscribeThread: false }),
         ...(args.effort ? { effort: args.effort } : {}),
         deliveryMode: preflight.deliveryMode,
@@ -914,6 +924,7 @@ export function registerBridgeTools(
         ok: true,
         claimed: true,
         task: claimed,
+        ...(args.collaborationTaskId && { collaborationTaskId: args.collaborationTaskId }),
         binding: claimed.binding,
         ...(wakeupRoute && { wakeupRoute }),
         selectedEffort:
@@ -1531,8 +1542,8 @@ export function registerBridgeTools(
       if (name === "bridge_accept_task_delivery") return acceptDelivery(bridgeDb, actor, payload);
       if (operation === "work_step") {
         if (!actorSessionId) throw new Error("This work run operation requires a host-bound caller session.");
-        if (!["progress", "delivered", "counterexample", "revise"].includes(args.outcome)) {
-          throw new Error("Use progress, delivered, counterexample, or revise for a work step.");
+        if (!["progress", "blocked", "delivered", "counterexample", "revise"].includes(args.outcome)) {
+          throw new Error("Use progress, blocked, delivered, counterexample, or revise for a work step.");
         }
         return { ok: true, result: submitWorkRunReceipt(bridgeDb.engine, {
           ...payload, ...actor,
@@ -1555,7 +1566,7 @@ export function registerBridgeTools(
     runId: taskIdField, stepId: taskIdField, stepVersion: versionField,
     evidenceRefs: { type: "array", items: taskIdField },
     sourceRefs: { type: "array", items: taskIdField },
-    counterexample: { type: "object" }, comparisonEvidence: { type: "object" },
+    check: { type: "object" }, counterexample: { type: "object" }, comparisonEvidence: { type: "object" },
     eventId: taskIdField, triggerEvent: taskIdField, sourceRef: taskIdField,
     contractVersion: versionField, ownerEpoch: versionField,
     outcome: { type: "string", enum: ["progress", "waiting_external", "waiting_user", "retryable_failure", "delivered", "cancelled", "blocked", "counterexample", "revise"] },
@@ -1596,6 +1607,9 @@ export function registerBridgeTools(
       },
     },
     async (args) => {
+      if (/^(dispatch_plans|effort_cache):/.test(args.key)) {
+        throw new Error("Routing records are owned by the dispatcher.");
+      }
       const entry = bridgeDb.setContext({
         key: args.key,
         value: args.value,
@@ -1843,75 +1857,21 @@ export function registerBridgeTools(
       },
     },
     async (args) => {
-      const cwd = args.cwd || bridgeDb.resolveProjectRoot() || process.cwd();
-      const policy = bridgeDb.getCollaboratorPolicy(cwd);
-      const activeTasks = bridgeDb.listTasks({ limit: 200 });
-
-      const busySessionIds = [];
-      for (const entry of Object.values(policy?.pinnedSessions?.pi || {})) {
-        if (!entry?.sessionId) continue;
-        const busy = isPinnedSessionInUse({
-          projectRoot: cwd,
-          sessionId: entry.sessionId,
-          sessionPath: entry.sessionPath || null,
-          requiredModel: entry.model || null,
-          policy,
-          activeTasks,
-        });
-        if (busy.busy) {
-          busySessionIds.push(entry.sessionId);
-        }
-      }
-
-      const selection = buildDispatchPlan({ ...args, cwd, busySessionIds }, { policy, activeTasks });
-
-      let catalogProvider = null;
-      let judgeRunner = null;
-      if (process.env.AGENT_BRIDGE_ALLOW_TEST_RUNNER === "1") {
-        if (typeof args._testCatalogProvider === "function") catalogProvider = args._testCatalogProvider;
-        if (typeof args._testJudgeRunner === "function") judgeRunner = args._testJudgeRunner;
-        if (process.env.BRIDGE_TEST_JUDGE_MODULE && (!catalogProvider || !judgeRunner)) {
-          const testMod = await import(pathToFileURL(process.env.BRIDGE_TEST_JUDGE_MODULE).href);
-          catalogProvider = catalogProvider || testMod.catalogProvider || null;
-          judgeRunner = judgeRunner || testMod.judgeRunner || null;
-        }
-      }
-
-      const judged = await judgeTaskEffort({
-        bridgeDb,
-        objective: args.objective,
-        contextSummary: args.contextSummary || "",
-        targetModel: selection.selectedModel,
-        selectedChannel: selection.selectedChannel,
-        provider: selection.provider || null,
-        policy,
-        taskKey: args.taskKey || null,
-        explicitEffort: args.explicitEffort || selection.fixedEffort || null,
-        fixedEffort: selection.fixedEffort || null,
-        cwd,
-        catalogProvider,
-        judgeRunner,
-      });
-
-      const plan = buildDispatchPlan({ ...args, cwd, busySessionIds }, { policy, activeTasks }, judged);
-      const planId = `plan-${crypto.randomUUID().slice(0, 12)}`;
-      bridgeDb.setContext({
-        key: `dispatch_plans:${planId}`,
-        value: {
-          planId,
-          ...plan,
-          createdAt: new Date().toISOString(),
+      const testing = process.env.AGENT_BRIDGE_ALLOW_TEST_RUNNER === "1";
+      const { planId, plan } = await planAssignment({
+        bridgeDb, callerAgent, cwd: args.cwd,
+        args: {
+          prompt: args.objective, workload: args.workload, target: args.explicitChannel,
+          model: args.explicitModel, effort: args.explicitEffort, role: args.explicitRole,
+          readRoots: args.readRoots, writeRoots: args.writeRoots, contextScale: args.contextScale,
+          contextSummary: args.contextSummary, couplingRisk: args.couplingRisk,
+          isolationProfile: args.isolationProfile, candidateSubagents: args.candidateSubagents,
+          taskKey: args.taskKey,
         },
-        contentType: "application/json",
-        description: `Dispatch plan: ${plan.selectedModel} (${plan.selectedEffort || "auto"})`,
-        updatedBy: callerAgent,
+        catalogProvider: testing ? args._testCatalogProvider : null,
+        judgeRunner: testing ? args._testJudgeRunner : null,
       });
-
-      return {
-        ok: true,
-        planId,
-        ...plan,
-      };
+      return { ok: true, planId, ...plan };
     }
   );
 
@@ -2049,19 +2009,10 @@ export function registerBridgeTools(
       let task = args.taskId ? bridgeDb.getTaskById(args.taskId) : null;
       const cwd = args.cwd || task?.cwd || bridgeDb.resolveProjectRoot() || process.cwd();
       const effectivePlanId = args.planId || task?.metadata?.planId || null;
-      let planned = null;
-      if (effectivePlanId) {
-        const planCtx = bridgeDb.getContext(`dispatch_plans:${effectivePlanId}`);
-        if (planCtx?.value) {
-          try {
-            planned =
-              typeof planCtx.value === "string"
-                ? JSON.parse(planCtx.value)
-                : planCtx.value;
-          } catch {
-            planned = null;
-          }
-        }
+      const planned = readDispatchPlan(bridgeDb, effectivePlanId);
+      if (args.planId && task) {
+        bridgeDb.admitExecution();
+        task = bindExistingPlan(bridgeDb, task, planned, "pi", bridgeDb.getCollaboratorPolicy(cwd), args);
       }
 
       if (!task) {
@@ -2142,7 +2093,7 @@ export function registerBridgeTools(
         sessionPath: args.sessionPath || task.metadata?.sessionPath || null,
         provider: args.provider || task.metadata?.provider || null,
         model: args.model || task.required_model || null,
-        effort: args.effort || task.metadata?.effort || null,
+        effort: args.effort || null,
         contextFiles: args.contextFiles || [],
         maxLengthContinuations: args.maxLengthContinuations,
         timeoutMs: args.timeoutMs || 600_000,

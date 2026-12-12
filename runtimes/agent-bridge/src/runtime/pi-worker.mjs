@@ -426,12 +426,18 @@ export async function executePiWorkerSpec(specPath) {
         taskId: spec.taskId,
         agent: spec.actorAgent,
         model: spec.model,
-        effort: spec.effort || null,
         actualChannel: spec.sessionMode === "pinned" ? "pi_pinned" : "pi_task_explicit",
         conversationId: independent ? execution.memberSessionId : (spec.sessionId || null),
       });
     }
     const latestClaimedTask = bridgeDb.getTaskById(spec.taskId) || task;
+    if (spec.effortRouting) {
+      bridgeDb.recordSessionPrefixContract({
+        taskId: spec.taskId,
+        agent: "pi",
+        contract: { model: spec.model, effort: spec.effort, effortRouting: spec.effortRouting },
+      });
+    }
 
     setStage("runtime_loading");
     const runtimeBundle = await loadPiRuntime({ spec });
@@ -460,8 +466,8 @@ export async function executePiWorkerSpec(specPath) {
       const applyMockTurn = (mockOut) => {
         actualProvider = mockOut.actualProvider || spec.provider;
         actualModel = mockOut.actualModel || spec.model;
-        actualEffort = mockOut.actualEffort ?? spec.effort;
-        actualEffortSource = "test_runner";
+        actualEffort = mockOut.actualEffort ?? null;
+        actualEffortSource = actualEffort === null ? null : "test_runner";
         actualIdentitySource = "test_runner";
         sessionIdOut = mockOut.sessionId || sessionIdOut;
         sessionPathOut = mockOut.sessionPath || sessionPathOut;
@@ -656,7 +662,8 @@ export async function executePiWorkerSpec(specPath) {
         tools: tools.map((t) => t.name),
         customTools: tools,
       });
-      actualEffort = session.thinkingLevel || null;
+      const sessionEffort = session.thinkingLevel;
+      actualEffort = typeof sessionEffort === "string" && sessionEffort ? sessionEffort : null;
       actualEffortSource = actualEffort === null ? null : "session_setting";
       initialization.sessionModel = {
         provider: session.model?.provider || null,
@@ -667,6 +674,12 @@ export async function executePiWorkerSpec(specPath) {
       if (modelFallbackMessage) {
         session.dispose?.();
         throw new Error(`PI SDK fallback rejected: ${modelFallbackMessage}`);
+      }
+
+      if (spec.effort && actualEffort !== null && actualEffort !== spec.effort) {
+        setStage("session_effort_verification");
+        session.dispose?.();
+        throw new Error(`PI SDK thinking level mismatch (requested '${spec.effort}', observed '${actualEffort}').`);
       }
 
       if (spec.provider === "google-vertex") {
@@ -961,6 +974,7 @@ export async function executePiWorkerSpec(specPath) {
     requestedEffort: spec.effort,
     actualEffort,
     actualEffortSource,
+    effortRouting: spec.effortRouting || null,
     actualIdentitySource,
     initialization,
     invocation,
@@ -1030,7 +1044,10 @@ export async function executePiWorkerSpec(specPath) {
     receipt: receiptPath,
     report: reportPath,
     actualModel,
+    requestedEffort: spec.effort,
     actualEffort,
+    actualEffortSource,
+    effortRouting: receipt.effortRouting,
     sessionMode: spec.sessionMode,
     error: errorMsg,
     continuation: receipt.continuation,

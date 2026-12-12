@@ -8,13 +8,13 @@ Do **not** waste output tokens manually copying `controls.md`, role manuals, or 
 
 ## 1. ChatGPT Web `Pro` Macro Inquiry (`pro_macro`, `<= 400–850` Words + Grounding)
 
-`ChatGPT Pro` runs in the designated **ChatGPT Web UI (`chatgpt.com`) project** set to `Pro` thinking effort, with standing authorization for repo sync or bundle upload, unrestricted output depth, and **15-minute status checks by `Luna` (`low`)**.
+Use an external web project only when the user has authorized the destination and the material to be shared. Check the selected files, prompt and manifest for embedded secrets and private research data before transfer. This template grants no access. Schedule follow-up checks only when requested.
 
 Each Web `Pro` dispatch pairs **one grounding attachment** with a **3-paragraph zero-bureaucracy prompt**:
 
 1. **Grounding (`github_repo` or `upload_bundle`):**
    - `github_repo`: synced GitHub repo URL/branch + target paths; OR
-   - `upload_bundle`: secret-scrubbed `.zip` via `scripts/pack_pro_bundle.py --project . --output <bundle.zip> --include <paths> --prompt-file PRO_PROMPT.md` (ignores `.pi/`, `.env`, credentials, `.git`, `.sqlite*`; **skips per-file SHA-256 ceremonies** unless `--include-sha256` is explicitly passed).
+   - `upload_bundle` uses `scripts/pack_pro_bundle.py --project . --output <bundle.zip> --include <paths> --prompt-file PRO_PROMPT.md`. The local packer filters common sensitive file names and runtime directories. Review the contents separately. Use `--include-sha256` for file digests.
 2. **Inline Prompt (`<= 850` words):** Reference target files directly, keep prose clean (no fenced code blocks, unified diffs, itemized `D{k}/C{n}` ledgers, or rigid word/checklist caps restricting `Pro` output):
 
 ```markdown
@@ -45,7 +45,7 @@ Required checks:
 
 ## 3. Panoramic Cross-Domain / Literature / Log Delta (`gemini_panoramic`)
 
-Assemble raw primary papers, module trees, or logs via `research_context(..., recipient_profile="gemini_panoramic", role="brainstormer", stance="abductive_pioneer")` (or `role="researcher"` for SOTA collision), dispatched to Gemini `Carbon` / `Argon` via pinned project PI session first (or pinned Antigravity fallback):
+Assemble raw primary papers, module trees, or logs via `research_context(..., recipient_profile="gemini_panoramic", role="brainstormer", stance="abductive_pioneer")` (or `role="researcher"` for SOTA collision), dispatched to Gemini `Carbon` / `Argon` via Antigravity only:
 
 ```markdown
 Question: {SOTA shared-assumption audit | Stage-2 operator collision | cross-domain transfer | whole-log failure trace}

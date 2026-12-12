@@ -168,3 +168,52 @@ test('BRIDGE_TOOL_PROFILE prunes worker and exec_only schemas while keeping comp
   assert.equal(execOnly.defs.length, 0);
   assert.equal(execOnly.meta.researchMemoryMode, 'none');
 });
+
+test('compact MCP projects a scientific decision, keeps analysis neutral and flags the dependent task only', async t => {
+  const f = fixture(t);
+  const old = process.env.RESEARCH_MEMORY_PROJECT;
+  process.env.RESEARCH_MEMORY_PROJECT=f.project;
+  const db=new BridgeDatabase(path.join(f.project,'.agent-bridge/bridge.sqlite'));
+  t.after(()=>{
+    db.stopCrossProcessWatcher();
+    db.db.close();
+    if (old===undefined) delete process.env.RESEARCH_MEMORY_PROJECT;
+    else process.env.RESEARCH_MEMORY_PROJECT=old;
+  });
+  const tools=new Map();
+  registerBridgeTools({registerTool(def,handler){tools.set(def.name,{def,handler});}},db,
+    {explicitCaller:'codex',callerSessionId:'lead',toolProfile:'compact',clientWorkspace:f.project});
+  const call=async(name,args)=>{
+    const {def,handler}=tools.get(name);
+    const check=validateToolArguments(name,def.inputSchema,args);
+    assert.equal(check.valid,true,JSON.stringify(check.errors));
+    return handler(args);
+  };
+  const mem=args=>call('research_memory',args);
+  const base={action:'record',title:'Check token budget',summary:'Decide on pilot',scope:'f3',body:'Recount training tokens for each seed.'};
+  const q=await mem({...base,kind:'question',external_key:'ask',probe:{
+    a:{prediction:'Unequal tokens',action:'Rematch',stop:['pilot']},
+    b:{prediction:'Same tokens',action:'Assess paired differences'},blocks:['pilot'],
+  }});
+  assert.equal(q.focus.current.state,'test');
+  const fact={...base,kind:'evidence',title:'Token counts',origin:'results.csv#v1',body:'Model consumed twice the baseline tokens.'};
+  const e=await mem(fact);
+  const review=await mem({action:'context',profile:'analysis',allow:[e.id],required:[e.id]});
+  assert.ok(!review.text.includes('Decide on pilot'));
+  const d=await mem({...base,kind:'decision',probe:{question:q.id,evidence:[e.id],outcome:'a'}});
+  assert.deepEqual(d.focus.stop[0].steps,['pilot']);
+  assert.equal((await mem({action:'focus'})).decided[0].next,'Rematch');
+  const task=async id=>(await call('bridge_dispatch',{target:'codex',action:'create_task',prompt:'Read the authorized inputs.',
+    cwd:f.project,sourceRecordIds:[id],autoWakeup:false,deliveryMode:'read_only'})).task;
+  const dependent=await task(d.id);
+  const independent=await task(q.id);
+  await mem({...fact,origin:'corrected.csv',supersedes:e.id,reason:'Corrected counts'});
+  const focus=await mem({action:'focus',id:q.id});
+  assert.equal(focus.current.state,'recheck');
+  assert.deepEqual(focus.hold[0].steps,['pilot']);
+  const swept=db.runWatchdogSweep({projectRoot:f.project});
+  const alerts=swept.l2Alerts.filter(x=>x.kind==='stale_upstream_evidence');
+  assert.deepEqual(alerts.map(x=>x.taskId),[dependent.id]);
+  assert.deepEqual(alerts[0].staleRecordIds,[String(d.id)]);
+  assert.ok(!db.getTaskById(independent.id).metadata.stallAlert);
+});

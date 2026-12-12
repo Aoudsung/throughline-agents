@@ -11,10 +11,11 @@ import {
   canonicalModelIdentity,
   isGeminiModelOrProvider,
 } from "../domain/model.mjs";
-import { getExplicitPiRoute } from "../domain/dispatch-planner.mjs";
+import { getExplicitPiRoute, selectDispatchCandidate } from "../domain/dispatch-planner.mjs";
 import { workflowNotificationSessions } from "../domain/task-workflow.mjs";
 import { isProcessAlive } from "../runtime/watchdog-service.mjs";
 import { loadCollaboratorPolicy, resolveProjectRoot } from "./collaborator-registry.mjs";
+import { resolveDispatchEffort } from "./dispatch-effort.mjs";
 import { resolvePiPackageRoot } from "./effort-judge.mjs";
 import { captureWorkRunExecution } from "./preflight.mjs";
 
@@ -268,10 +269,7 @@ export function releasePinnedSessionLock(lockPath) {
   }
 }
 
-/**
- * Resolve explicit or pinned PI session configuration and build detached execution spec.
- */
-export function preparePiExecutionSpec({
+function buildValidatedPiExecutionSpec({
   bridgeDb,
   projectRoot = null,
   task,
@@ -282,7 +280,6 @@ export function preparePiExecutionSpec({
   sessionPath = null,
   provider = null,
   model = null,
-  effort = null,
   contextFiles = [],
   maxLengthContinuations = 2,
   timeoutMs = 600_000,
@@ -396,6 +393,16 @@ export function preparePiExecutionSpec({
       `PI Gemini channel is disabled on this machine: '${reqModel}' (${finalProvider}) cannot run via PI; use Antigravity instead.`
     );
   }
+  const authorizedSelection = selectDispatchCandidate({
+    explicitChannel: "pi_task_explicit",
+    explicitModel: reqModel,
+  }, { policy });
+  if (finalProvider !== authorizedSelection.provider) {
+    throw new BridgeUserError(
+      REASONS.MODEL_CHANNEL_MISMATCH,
+      `PI model '${reqModel}' requires provider '${authorizedSelection.provider}' (received '${finalProvider}').`
+    );
+  }
 
   let finalSessionId = independent ? null : (sessionId || task?.required_conversation_id || task?.session_id || matchedPinned?.sessionId || null);
   let finalSessionPath = independent ? null : (sessionPath || task?.metadata?.sessionPath || matchedPinned?.sessionPath || null);
@@ -446,13 +453,6 @@ export function preparePiExecutionSpec({
     }
   }
 
-  const resolvedEffort =
-    effort ||
-    task?.metadata?.effort ||
-    task?.metadata?.dispatchSelection?.selectedEffort ||
-    explicitPiRoute?.fixedEffort ||
-    null;
-
   const taskIdSafe = safeTaskId(task?.id);
   const invocationId = randomUUID();
   const runDir = execution
@@ -478,7 +478,7 @@ export function preparePiExecutionSpec({
     sessionPath: finalSessionPath,
     provider: finalProvider,
     model: reqModel,
-    effort: resolvedEffort,
+    effort: null,
     maxLengthContinuations: independent ? 0 : resolvedMaxContinuations,
     preserveExistingConfiguration,
     preserveProjectRetryAndCompactionSettings,
@@ -514,8 +514,20 @@ export function preparePiExecutionSpec({
 
   const specPath = path.join(runDir, "spec.json");
   const receiptPath = path.join(runDir, "receipt.json");
+  return { spec, specPath, receiptPath, runDir, fixedEffort: explicitPiRoute?.fixedEffort || null };
+}
+
+function writePiExecutionSpec(specPath, spec) {
   fs.writeFileSync(specPath, `${JSON.stringify(spec, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-  return { spec, specPath, receiptPath, runDir };
+}
+
+/** Build and persist a synchronous PI spec for callers supplying an existing binding. */
+export function preparePiExecutionSpec(options = {}) {
+  const { fixedEffort, ...prepared } = buildValidatedPiExecutionSpec(options);
+  prepared.spec.effort = options.effort || options.task?.metadata?.effort ||
+    options.task?.metadata?.dispatchSelection?.selectedEffort || fixedEffort;
+  writePiExecutionSpec(prepared.specPath, prepared.spec);
+  return prepared;
 }
 
 /**
@@ -541,7 +553,7 @@ export async function launchDetachedPiWorker({
   callerAgent = "codex",
   testRunnerModule = null,
 } = {}) {
-  const { spec, specPath, receiptPath, runDir } = preparePiExecutionSpec({
+  const { spec, specPath, receiptPath, runDir, fixedEffort } = buildValidatedPiExecutionSpec({
     bridgeDb,
     projectRoot,
     task,
@@ -552,7 +564,6 @@ export async function launchDetachedPiWorker({
     sessionPath,
     provider,
     model,
-    effort,
     contextFiles,
     maxLengthContinuations,
     timeoutMs,
@@ -560,26 +571,51 @@ export async function launchDetachedPiWorker({
     testRunnerModule,
   });
 
-  if (fs.existsSync(receiptPath)) {
-    fs.unlinkSync(receiptPath);
-  }
-
-  let pinnedLockPath = null;
-  if (spec.sessionMode === "pinned") {
-    pinnedLockPath = acquirePinnedSessionLock({
-      projectRoot: spec.projectRoot,
-      sessionId: spec.sessionId,
-      taskId: spec.taskId,
-    });
-    // Release parent lock ownership handoff immediately before spawning detached worker OR let worker re-acquire cleanly
-    releasePinnedSessionLock(pinnedLockPath);
-  }
-
   if (!spec.testRunnerModule && !resolvePiPackageRoot()) {
     throw new BridgeUserError(
       REASONS.EFFORT_JUDGE_UNAVAILABLE,
       "PI SDK installation was not found under PI_PACKAGE_ROOT or ~/.pi/agent/install/releases/."
     );
+  }
+
+  fs.accessSync(runDir, fs.constants.W_OK);
+  if (fs.existsSync(specPath)) fs.accessSync(specPath, fs.constants.W_OK);
+  const effortRouting = await resolveDispatchEffort({
+    bridgeDb,
+    target: "pi",
+    model: spec.model,
+    cwd: spec.projectRoot,
+    args: {
+      effort,
+      stepId: spec.workRun?.stepId || stepId,
+      stepVersion: spec.workRun?.stepVersion,
+      runId: spec.workRun?.runId,
+      provider: spec.provider,
+      contextFiles: spec.contextFiles,
+    },
+    task,
+    action: "exec",
+    prompt: spec.prompt,
+    fixedEffort,
+  });
+  if (typeof effortRouting?.effort !== "string" || !effortRouting.effort || effortRouting.effort === "auto") {
+    throw new BridgeUserError(REASONS.EFFORT_JUDGE_UNAVAILABLE, "PI execution requires a resolved effort.");
+  }
+  bridgeDb.admitExecution();
+  if (spec.sessionMode === "pinned") {
+    const pinnedLockPath = acquirePinnedSessionLock({
+      projectRoot: spec.projectRoot,
+      sessionId: spec.sessionId,
+      taskId: spec.taskId,
+    });
+    // The detached worker takes ownership of the lock during startup.
+    releasePinnedSessionLock(pinnedLockPath);
+  }
+  spec.effort = effortRouting.effort;
+  spec.effortRouting = effortRouting;
+  writePiExecutionSpec(specPath, spec);
+  if (fs.existsSync(receiptPath)) {
+    fs.unlinkSync(receiptPath);
   }
 
   const logOut = path.join(runDir, "worker.stdout.log");
@@ -617,6 +653,7 @@ export async function launchDetachedPiWorker({
       sessionId: spec.sessionId,
       model: spec.model,
       effort: spec.effort,
+      effortRouting,
       runDir,
       receiptPath,
       note: "Detached PI worker started; receipt and coordinator wakeup will be delivered independently.",
@@ -642,6 +679,7 @@ export async function launchDetachedPiWorker({
           detached: true,
           workerPid: child.pid,
           receiptPath,
+          effortRouting: receipt.effortRouting || effortRouting,
           receipt,
         };
       } catch {
@@ -661,6 +699,7 @@ export async function launchDetachedPiWorker({
       detached: true,
       workerPid: child.pid,
       receiptPath,
+      effortRouting: receipt.effortRouting || effortRouting,
       receipt,
     };
   }
@@ -673,5 +712,6 @@ export async function launchDetachedPiWorker({
     exitCode: childCode,
     receiptPath,
     logErr,
+    effortRouting,
   };
 }

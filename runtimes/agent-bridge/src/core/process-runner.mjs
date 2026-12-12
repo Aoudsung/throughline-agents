@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import process from "node:process";
+import { codexLauncher } from "./router-client.mjs";
 
 const HOME = os.homedir();
 
@@ -26,7 +27,7 @@ const EXTRA_SEARCH_DIRS = [
  */
 export function resolveBinary(binaryName, envVarName) {
   if (envVarName && process.env[envVarName]) {
-    const customPath = process.env[envVarName];
+    const customPath = binaryName === "codex" ? codexLauncher(process.env[envVarName]) : process.env[envVarName];
     return isExecutable(customPath) ? customPath : null;
   }
 
