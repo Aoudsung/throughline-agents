@@ -54,3 +54,17 @@ auth.json
 credentials*.json
 secrets*.json
 SSH_Document*
+
+# The shared Luna service and its local state stay outside distributions.
+**/.codex/luna-router/
+luna-router/
+luna_router/
+codex-route
+route-spawn
+effort_policy.py
+desktop_proxy.py
+test_router.py
+desktop-models*.json
+desktop-settings*.json
+desktop-runs/
+spawn-runs/

@@ -2,6 +2,10 @@
 
 import importlib.util
 import json
+import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -142,12 +146,67 @@ class SyncTests(unittest.TestCase):
             "previous.zip",
             "id_ed25519",
             "key.P12",
+            "codex-route",
+            "effort_policy.py",
+            "route-spawn",
+            "desktop_proxy.py",
+            "desktop-models.before-update.json",
+            "desktop-settings.json",
         ):
             candidate = self.home / name
             sync.atomic(candidate, LOCAL)
             with self.assertRaises(ValueError):
                 list(sync.files(self.home))
             candidate.unlink()
+
+    def test_router_distribution_guard_checks_paths_and_content(self):
+        for name, body in (
+            ("src/Luna-Router/other", b"binary"),
+            ("scripts/renamed", b"from effort_policy import example"),
+            ("lib/file.dat", b"PK\x03\x04test"),
+            ("desktop-runs/notes", b"test"),
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                sync.check_public_file(name, body)
+        for name in ("core/router-client.mjs", "domain/router-eval.mjs", "runtime/router-service.mjs"):
+            sync.check_public_file(name, (ROOT / sync.BRIDGE / "src" / name).read_bytes())
+
+    def test_guard_reads_the_index_and_blocks_renamed_staged_bytes(self):
+        git = shutil.which("git")
+        if not git:
+            self.skipTest("Git not installed")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        def run(*cmd):
+            return subprocess.run(cmd, cwd=self.home, capture_output=True, env=env)
+        self.assertEqual(run(git, "init", "-q").returncode, 0)
+        hook = self.home / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        shutil.copyfile(ROOT / sync.BRIDGE / "scripts/distribution_guard.py", hook)
+        hook.chmod(0o755)
+        commit = (git, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                  "-c", "core.hooksPath=.git/hooks", "-c", "commit.gpgsign=false", "commit", "-qm", "test")
+        candidate = self.home / "renamed.txt"
+        candidate.write_bytes(b"from effort_policy import example")
+        self.assertEqual(run(git, "add", "-f", candidate.name).returncode, 0)
+        candidate.write_bytes(b"documentation only")
+        blocked = run(*commit)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn(b"Router implementation excluded", blocked.stderr)
+        self.assertEqual(run(git, "add", "-f", candidate.name).returncode, 0)
+        self.assertEqual(run(*commit).returncode, 0)
+
+    def test_bridge_release_refuses_private_tree_before_writing_manifest(self):
+        scripts = self.home / "scripts"
+        scripts.mkdir()
+        for name in ("sync-release.py", "distribution_guard.py"):
+            shutil.copyfile(ROOT / sync.BRIDGE / "scripts" / name, scripts / name)
+        (self.home / "package.json").write_text('{"version":"1.0.0"}')
+        sync.atomic(self.home / "src/luna-router/private", LOCAL)
+        result = subprocess.run([sys.executable, "-IB", scripts / "sync-release.py"],
+                                cwd=self.home, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"Local Router file excluded", result.stderr)
+        self.assertFalse((self.home / sync.RELEASE).exists())
 
     def test_projects_only_needs_no_global_install_or_private_library(self):
         source, clean = sync.stage_bundle(self.home)

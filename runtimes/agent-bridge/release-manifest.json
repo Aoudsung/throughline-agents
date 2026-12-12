@@ -1,5 +1,5 @@
 {
-  "releaseId": "bridge-1.9.0-29119bd937e3",
+  "releaseId": "bridge-1.9.0-f8fed0ee08ab",
   "version": "1.9.0",
   "protocolVersion": 2,
   "supportedProtocols": [
@@ -7,7 +7,7 @@
     2
   ],
   "schemaVersion": 3,
-  "createdAt": "2026-12-12T06:24:55.970350+00:00",
+  "createdAt": "2026-12-12T14:08:16.031947+00:00",
   "files": {
     "LICENSE": "c3de707fd46e376080088278e09f160784b06ff8a636e0c4670c17e13a4adca8",
     "README.md": "f03b483cfa39e78e2fb9d588e4e692abacfc36aa31cd24e60d46b2d128f48ed7",
@@ -19,7 +19,8 @@
     "examples/mcp-servers.json": "d7f1169ea40b88239c3f2e48b9d33ec665a265cea326718d90026deb8552f70a",
     "package.json": "136323135d19c69ea0a612448df1e5437b061c0ff0689693b76bade2a0711818",
     "scripts/collaboration.mjs": "d350858ae49077709b69c4653590c0df8f981f7cc5872fdc5c27d91e412b8345",
-    "scripts/sync-release.py": "605346abb204fb12d363e33ddfa85879a8f6142b36aa8b17233a56aa7ba708c2",
+    "scripts/distribution_guard.py": "8e44b15f360988002dae94a2173d5c1a8928cd5ce165e1d52af410179572a353",
+    "scripts/sync-release.py": "5136ea1ff7c0735024d91359ef7ed52eea5f95fb041497c5e4d54362b5a2c2ba",
     "src/core/antigravity-desktop-wakeup.mjs": "768f1c24953904b209d27001fda8819beae3b05d14ebc206959ff3dda33afd21",
     "src/core/async-cli-worker.mjs": "c0b0cfde6312f145e0c519bcd0cd606da173ee74a544a1dd21f5599198cd0eba",
     "src/core/bridge-db.mjs": "e06aebf269bade7c186de073bdc624c9e8fe8b2ddc0643453e9c999a5d6c0fb1",

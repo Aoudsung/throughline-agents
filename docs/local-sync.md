@@ -40,6 +40,8 @@ cro-sync
 
 ## 检查与恢复
 
+公开仓库和安装包只分发 Luna Router 客户端。独立服务、模型目录、桌面配置和运行记录应保留在本机。Bridge 生成发布清单和 `cro-sync` 收集源文件时会检查这些内容。发布前可从仓库根目录运行 `python3 -IB runtimes/agent-bridge/scripts/distribution_guard.py`，核对 Git 暂存区中的实际文件。检查只读暂存内容，不访问本机 Router。Git 本地钩子不会随克隆安装。
+
 - `cro-sync --check` 只预览文件。退出码 0 表示一致，1 表示有差异，2 表示构建、路径或冲突问题。正常同步退出码 3 表示文件已就位，但在线 Router 自检尚未通过。
 - 每次有写入时，在 `~/.codex/backups/cro-sync-日期-时间-微秒/` 保存变更前后的受管文件。最近一次成功同步的文件基线放在 `~/.local/share/cro-sync/last.zip`。保留这些文件可用于检测后续差异。
 - 写入报错会尝试按相反顺序还原。若进程被强制终止，或需要撤销，可用 `cro-sync --check --rollback 备份目录名` 预览，再用同一入口的 `--rollback 备份目录名` 恢复。请使用命令打印的目录末段。恢复会检查发布后发生的新改动，发现冲突即停止。恢复范围限于文件，不重启服务，也不修改研究数据。

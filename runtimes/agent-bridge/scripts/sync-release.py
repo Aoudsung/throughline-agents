@@ -5,11 +5,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import tempfile
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
+check_public_file = runpy.run_path(str(ROOT / 'scripts/distribution_guard.py'))['check_public_file']
 ROOT_FILES = {'package.json', 'README.md', 'LICENSE', 'release-manifest.json'}
 TREES = {'src', 'scripts', 'docs', 'examples', 'test'}
 
@@ -21,8 +23,14 @@ def managed(root):
 
 
 def build_manifest():
-    hashes = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-              for p in managed(ROOT) if p.name != 'release-manifest.json'}
+    hashes = {}
+    for path in managed(ROOT):
+        name = path.relative_to(ROOT).as_posix()
+        if name == 'release-manifest.json':
+            continue
+        body = path.read_bytes()
+        check_public_file(name, body)
+        hashes[name] = hashlib.sha256(body).hexdigest()
     digest = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
     version = json.loads((ROOT / 'package.json').read_text())['version']
     previous = ROOT / 'release-manifest.json'
@@ -77,6 +85,9 @@ def install(destination, manifest, backup_root=None):
                 raise ValueError('Managed destination contains a symlink')
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
+            name = source.relative_to(ROOT).as_posix()
+            if name != 'release-manifest.json' and hashlib.sha256(target.read_bytes()).hexdigest() != manifest['files'].get(name):
+                raise ValueError(f'Source changed after release checks: {name}')
         if destination.exists():
             # Keep all previous installs; the release can be retried without overwriting a backup.
             if backup.exists():

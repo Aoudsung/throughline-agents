@@ -17,6 +17,7 @@ import io
 import json
 import os
 import re
+import runpy
 import shutil
 import stat
 import subprocess
@@ -30,6 +31,7 @@ HOME = Path.home()
 CONFIG = HOME / ".config/cro-sync/targets.json"
 STORE = HOME / ".local/share/cro-sync"
 BRIDGE = Path("runtimes/agent-bridge")
+check_public_file = runpy.run_path(str(ROOT / BRIDGE / "scripts/distribution_guard.py"))["check_public_file"]
 RUNTIME = Path(".research-orchestrator/runtime/agent-bridge")
 SKILLS = Path(".agents/skills")
 MAIN = "codex-research-orchestrator"
@@ -108,6 +110,7 @@ def files(root):
                 LOCAL_FILE.fullmatch(p.name) or p.name.endswith(("-shm", "-wal", "-journal")),
                 f"同步源中包含运行数据 {p}",
             )
+            check_public_file(relative, p.read_bytes())
             yield relative
 
 
