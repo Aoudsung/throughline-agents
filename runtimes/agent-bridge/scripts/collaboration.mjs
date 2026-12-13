@@ -30,8 +30,9 @@ const help = `Usage: collaboration.mjs [--project DIR] [--bridge-db FILE] [--wor
   discover [QUESTION]
     Preview a scientific discovery plan locally. Reads stdin if no question is given.
   open [--mode MODE] [--event-id KEY] [REQUEST]
-    Quote the verbatim request or pipe it on stdin. A quoted /discover, /boost, /swarm,
-    or /teamwork request can also be passed directly in place of COMMAND.
+    Quote the verbatim request or pipe it on stdin. A quoted /discover, /throughline-boost,
+    /throughline-swarm or /throughline-teamwork request can replace COMMAND.
+    The older short commands and codex_ aliases still work.
   status TASK_ID | resume TASK_ID | brief TASK_ID STEP_ID
   plan | approve | start | dispatch | child | claim | bind | receipt | accept | board
     Supply the action's MCP arguments with --json '{...}' or --json - for stdin.

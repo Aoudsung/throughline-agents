@@ -1,3 +1,4 @@
+import { workerCapacity } from "../domain/worker-capacity.mjs";
 import { Later } from "../store/effects-queue.mjs";
 
 /**
@@ -17,17 +18,29 @@ export class SlotScheduler {
    * @param {() => number} [options.clock]
    */
   constructor({
-    maxWorkers = Number(process.env.BRIDGE_MAX_WORKERS || 3),
+    maxWorkers,
+    capacityProvider = workerCapacity,
     deferDelayMs = 1500,
     clock = () => Date.now(),
   } = {}) {
-    this.maxWorkers = Math.max(1, Math.floor(Number(maxWorkers) || 3));
+    this.capacityProvider = capacityProvider;
+    this.ceiling = Number.isSafeInteger(maxWorkers) && maxWorkers > 0 ? maxWorkers : Infinity;
     this.deferDelayMs = Math.max(100, Math.floor(Number(deferDelayMs) || 1500));
     this.clock = clock;
     this._normalSlots = new Map(); // slotId -> { key, acquiredAt, userInitiated }
     this._humanSlot = null; // { slotId, key, acquiredAt, userInitiated: true } | null
-    this._pendingHumanDemand = 0;
+    this._waiting = new Map();
     this._counter = 0;
+  }
+
+  get maxWorkers() {
+    return Math.min(this.ceiling, this.capacityProvider().maxWorkers);
+  }
+
+  get pendingHumanDemand() {
+    const now = this.clock();
+    for (const [key, expires] of this._waiting) if (now >= expires) this._waiting.delete(key);
+    return this._waiting.size;
   }
 
   /**
@@ -40,6 +53,7 @@ export class SlotScheduler {
     const now = this.clock();
 
     if (userInitiated) {
+      this._waiting.delete(key);
       // Prefer a free normal slot if available, else immediately use the +1 reserved human slot
       if (this._normalSlots.size < this.maxWorkers) {
         const entry = {
@@ -67,7 +81,7 @@ export class SlotScheduler {
 
       // Both normal pool and +1 human slot are currently occupied by active turns:
       // Signal pending human demand so normal tasks yield as soon as a slot frees up
-      this._pendingHumanDemand += 1;
+      this._waiting.set(key, now + this.deferDelayMs);
       throw new Later(
         Math.min(500, this.deferDelayMs),
         "human_priority_slot_busy"
@@ -75,7 +89,7 @@ export class SlotScheduler {
     }
 
     // Normal background dispatch: yield if human-priority demand is waiting or normal pool is full
-    if (this._pendingHumanDemand > 0) {
+    if (this.pendingHumanDemand > 0) {
       throw new Later(this.deferDelayMs, "yielding_to_human_priority");
     }
     if (this._normalSlots.size >= this.maxWorkers) {
@@ -100,9 +114,6 @@ export class SlotScheduler {
       release: () => {
         if (released) return false;
         released = true;
-        if (entry.userInitiated && this._pendingHumanDemand > 0) {
-          this._pendingHumanDemand = Math.max(0, this._pendingHumanDemand - 1);
-        }
         if (entry.pool === "human_priority") {
           if (this._humanSlot?.slotId === entry.slotId) {
             this._humanSlot = null;
@@ -120,9 +131,6 @@ export class SlotScheduler {
    */
   async runWithSlot(key, { userInitiated = false } = {}, fn) {
     const lease = this.acquire(key, { userInitiated });
-    if (userInitiated && this._pendingHumanDemand > 0) {
-      this._pendingHumanDemand = Math.max(0, this._pendingHumanDemand - 1);
-    }
     try {
       return await fn(lease);
     } finally {
@@ -137,7 +145,7 @@ export class SlotScheduler {
       normalInUse: this._normalSlots.size,
       humanPriorityInUse: this._humanSlot ? 1 : 0,
       totalInUse: this._normalSlots.size + (this._humanSlot ? 1 : 0),
-      pendingHumanDemand: this._pendingHumanDemand,
+      pendingHumanDemand: this.pendingHumanDemand,
       activeKeys: [
         ...[...this._normalSlots.values()].map((s) => s.key),
         ...(this._humanSlot ? [this._humanSlot.key] : []),

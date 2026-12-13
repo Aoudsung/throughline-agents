@@ -1,3 +1,5 @@
+import { workerCapacity } from "../domain/worker-capacity.mjs";
+
 export const FAILURES_BEFORE_ERROR = 3;
 export const MIN_BACKOFF_MS = 2000;
 export const MAX_BACKOFF_MS = 60000;
@@ -56,6 +58,7 @@ export class EffectsQueue {
     if (!repos) throw new Error("EffectsQueue requires repos");
     this.repos = repos;
     this.handlers = { ...handlers };
+    this.inFlight = new Map();
     this.healthHandle = healthHandle;
     this.clock = clock;
   }
@@ -87,80 +90,70 @@ export class EffectsQueue {
     return this.repos.listEffects({ kind, limit });
   }
 
-  async drainDue({ limit = 25, nowMs = this.clock() } = {}) {
-    const dueEffects = this.repos.listEffects({
-      dueBeforeMs: nowMs,
-      limit,
-    });
-
-    const summary = {
-      inspected: dueEffects.length,
-      completed: 0,
-      deferred: 0,
-      failed: 0,
-      preservedNewerGeneration: 0,
-      outcomes: [],
-    };
-
+  // One durable task may have both a wakeup and a channel check. Never
+  // drive the same task twice concurrently, including after coalescing.
+  // Return immediately to the daemon so other passes and new work can run.
+  launchDue({ capacity = workerCapacity().maxWorkers, limit = Math.max(100, capacity + 1),
+    nowMs = this.clock(), reserved = 0, onSettled } = {}) {
+    const dueEffects = this.repos.listEffects({ dueBeforeMs: nowMs, limit: limit + this.inFlight.size });
+    const launched = [];
     for (const effect of dueEffects) {
       const handler = this.handlers[effect.kind];
-      if (typeof handler !== "function") {
-        continue;
-      }
+      if (typeof handler !== "function") continue;
+      const key = effect.payload?.taskId || effect.effect_key;
+      if (this.inFlight.has(key)) continue;
+      const human = effect.priority === "human_priority" || effect.payload?.userInitiated;
+      if (this.inFlight.size >= capacity + (human ? reserved : 0)) continue;
+      const pending = Promise.resolve().then(() => this._handle(effect, handler)).finally(() => {
+        this.inFlight.delete(key);
+        onSettled?.();
+      });
+      this.inFlight.set(key, pending);
+      launched.push(pending);
+      if (launched.length >= limit) break;
+    }
+    return launched;
+  }
 
-      try {
-        await handler(effect);
-        const deleted = this.repos.atomic(() =>
-          this.repos.completeEffect({
-            kind: effect.kind,
-            effectKey: effect.effect_key,
-            seq: effect.seq,
-            generation: effect.generation,
-          })
-        );
-        if (deleted) {
-          summary.completed += 1;
-        } else {
-          summary.preservedNewerGeneration += 1;
-        }
-        if (this.healthHandle) {
-          this.healthHandle.report("ready", "", 0);
-        }
-        summary.outcomes.push({
+  async idle() {
+    await Promise.allSettled([...this.inFlight.values()]);
+  }
+
+  async drainDue({ limit, nowMs = this.clock(), capacity } = {}) {
+    const launched = this.launchDue({ limit, nowMs, capacity });
+    const outcomes = await Promise.all(launched);
+    return {
+      inspected: outcomes.length,
+      completed: outcomes.filter(o => o.status === "completed").length,
+      deferred: outcomes.filter(o => o.status === "deferred").length,
+      failed: outcomes.filter(o => o.status === "failed").length,
+      preservedNewerGeneration: outcomes.filter(o => o.status === "coalesced_newer_generation").length,
+      outcomes,
+    };
+  }
+
+  async _handle(effect, handler) {
+    try {
+      await handler(effect);
+      const deleted = this.repos.atomic(() =>
+        this.repos.completeEffect({
           kind: effect.kind,
           effectKey: effect.effect_key,
-          status: deleted ? "completed" : "coalesced_newer_generation",
-        });
-      } catch (err) {
-        if (err instanceof Later) {
-          const nextDue = this.clock() + err.delayMs;
-          this.repos.atomic(() =>
-            this.repos.deferEffect({
-              kind: effect.kind,
-              effectKey: effect.effect_key,
-              seq: effect.seq,
-              generation: effect.generation,
-              dueMs: nextDue,
-              incrementAttempts: false,
-              lastError: err.reason,
-            })
-          );
-          summary.deferred += 1;
-          summary.outcomes.push({
-            kind: effect.kind,
-            effectKey: effect.effect_key,
-            status: "deferred",
-            reason: err.reason,
-            nextDueMs: nextDue,
-          });
-          continue;
-        }
-
-        const nextAttempts = Number(effect.attempts || 0) + 1;
-        const backoffMs = computeBackoffMs(nextAttempts);
-        const nextDue = this.clock() + backoffMs;
-        const errMsg = err?.message || String(err);
-
+          seq: effect.seq,
+          generation: effect.generation,
+        })
+      );
+      if (this.healthHandle) {
+        this.healthHandle.report("ready", "", 0);
+      }
+      return {
+        kind: effect.kind,
+        effectKey: effect.effect_key,
+        status: deleted ? "completed" : "coalesced_newer_generation",
+      };
+    } catch (err) {
+      if (err instanceof Later) {
+        const nextDue = this.clock() + err.delayMs;
         this.repos.atomic(() =>
           this.repos.deferEffect({
             kind: effect.kind,
@@ -168,30 +161,51 @@ export class EffectsQueue {
             seq: effect.seq,
             generation: effect.generation,
             dueMs: nextDue,
-            incrementAttempts: true,
-            lastError: errMsg,
+            incrementAttempts: false,
+            lastError: err.reason,
           })
         );
-
-        summary.failed += 1;
-        if (this.healthHandle && nextAttempts >= FAILURES_BEFORE_ERROR) {
-          this.healthHandle.report(
-            "error",
-            `${effect.kind}(${effect.effect_key}) failed ${nextAttempts}x: ${errMsg}`,
-            nextAttempts
-          );
-        }
-        summary.outcomes.push({
+        return {
           kind: effect.kind,
           effectKey: effect.effect_key,
-          status: "failed",
-          attempts: nextAttempts,
-          backoffMs,
-          error: errMsg,
-        });
+          status: "deferred",
+          reason: err.reason,
+          nextDueMs: nextDue,
+        };
       }
-    }
 
-    return summary;
+      const nextAttempts = Number(effect.attempts || 0) + 1;
+      const backoffMs = computeBackoffMs(nextAttempts);
+      const nextDue = this.clock() + backoffMs;
+      const errMsg = err?.message || String(err);
+
+      this.repos.atomic(() =>
+        this.repos.deferEffect({
+          kind: effect.kind,
+          effectKey: effect.effect_key,
+          seq: effect.seq,
+          generation: effect.generation,
+          dueMs: nextDue,
+          incrementAttempts: true,
+          lastError: errMsg,
+        })
+      );
+
+      if (this.healthHandle && nextAttempts >= FAILURES_BEFORE_ERROR) {
+        this.healthHandle.report(
+          "error",
+          `${effect.kind}(${effect.effect_key}) failed ${nextAttempts}x: ${errMsg}`,
+          nextAttempts
+        );
+      }
+      return {
+        kind: effect.kind,
+        effectKey: effect.effect_key,
+        status: "failed",
+        attempts: nextAttempts,
+        backoffMs,
+        error: errMsg,
+      };
+    }
   }
 }

@@ -1,4 +1,4 @@
-# Boost、Swarm、Teamwork 怎么用
+# Throughline 的三种协作方式
 
 选题时先把一个领域、反常现象或现有方案交给 `$throughline`。它会组织团队分头看原始文献、观察异常、推导机制，再请其他成员比较贡献、寻找更简单的解释、做小验证。上一轮证据若推翻某个机制，就把问题带到下一轮，提出能够区分的新预测。[选题流程](../skills/throughline/references/discovery.md)
 
@@ -6,9 +6,15 @@
 
 | 现在最需要什么 | 可以直接这样说 | 你会得到什么 |
 |---|---|---|
-| 强化一个研究设想 | 用 $boost 找到最接近的已有工作，放宽一个关键假设，用反例检验改进是否成立。 | 比过候选和替代方案，修订版经得起关键反例 |
-| 拼起几份独立证据 | 用 $swarm 分开核对样本和指标。出现冲突就用同一条记录复算，最后给我一个结论。 | 各分支都有出处，整合后的结果通过跨分支检查，剩余冲突已明确 |
-| 让一个项目从当前进度走到交付 | 用 $teamwork 从当前进度继续。先核实数据，再判断是否扩跑。已授权的工作直接推进，只有需要改变范围时才找我。 | 逐项验收完成，或到达真实边界并说明已完成与缺失部分 |
+| 强化一个研究设想 | 用 $throughline-boost 找到最接近的已有工作，放宽一个关键假设，用反例检验改进是否成立。 | 比过候选和替代方案，修订版经得起关键反例 |
+| 拼起几份独立证据 | 用 $throughline-swarm 分开核对样本和指标。出现冲突就用同一条记录复算，最后给我一个结论。 | 各分支都有出处，整合后的结果通过跨分支检查，剩余冲突已明确 |
+| 让一个项目从当前进度走到交付 | 用 $throughline-teamwork 从当前进度继续。先核实数据，再判断是否扩跑。已授权的工作直接推进，只有需要改变范围时才找我。 | 逐项验收完成，或到达真实边界并说明已完成与缺失部分 |
+
+## 一个大团队怎样展开
+
+`$throughline-teamwork 使用超大规模多智能体协作，检查这份研究方案的数据泄漏、消融、置信区间、理论推导和计算成本。`
+
+主控先看哪些分歧能独立求证。检查泄漏的成员可以核对特征时间，理论成员可以寻找边界反例，统计成员可以复核独立采样单位。共享实验只安排一个负责人。有人先发现时间泄漏时，立即重新审视依赖该数据的推断，独立的证明工作继续。短任务不必复制同一个问题来凑满机器。执行时可查看计划成员、实际绑定、当前就绪和等待中的工作。[调度与接续](../skills/codex-research-orchestrator/references/work-modes.md#按研究问题分配并发)
 
 ## Boost 试用记录
 
@@ -43,4 +49,4 @@
 
 - Boost 使用真实会话和模拟数据。Swarm 与 Teamwork 使用受控会话、真实 MCP 处理器和临时 SQLite 数据库验证并发、重开、接替和部分交付。闭环覆盖见 [协作入口测试](../runtimes/agent-bridge/test/test-collaboration-entry.mjs)、[看板测试](../runtimes/agent-bridge/test/test-work-board.mjs) 和 [工作台测试](../runtimes/agent-bridge/test/test-workbench-collaboration.mjs)。
 - 新技能要求主控在计划中打开实际观察检查。旧版直接调用仍支持原格式。运行时能核对检查字段、所引回执和版本，证据是否真实、是否支持结论仍由复核者和主控判断。不会因静默自行判定宿主退出或强制释放写锁。
-- 在装有本项目技能的工作区使用 `$boost`、`$swarm`、`$teamwork`。另行安装的 `$codex_boost`、`$codex_swarm`、`$codex_teamwork` 拥有各自的运行方式。既有研究项目需同步更新项目技能和 Bridge。[安装与更新](../README.zh-CN.md#更新已有项目) · [具体协议](../skills/codex-research-orchestrator/references/work-modes.md)
+- 在装有本项目技能的工作区使用 `$throughline-boost`、`$throughline-swarm`、`$throughline-teamwork`。独立包采用相同的名称。既有研究项目需同步更新项目技能和 Bridge。[安装与更新](../README.zh-CN.md#更新已有项目) · [具体协议](../skills/codex-research-orchestrator/references/work-modes.md)

@@ -58,12 +58,16 @@ if (
         if (Number.isFinite(delayMs) && delayMs > 0) {
           await new Promise((r) => setTimeout(r, delayMs));
         }
-        await db.executeWakeupDelivery(taskId, {
-          toAgent: toAgent || null,
-          driverOverride: driverArg || null,
-          workerPid: process.pid,
-          includeDispatched: false,
-        });
+        let delay = 100;
+        while (true) {
+          const outcome = await db.executeWakeupDelivery(taskId, {
+            toAgent: toAgent || null, driverOverride: driverArg || null,
+            workerPid: process.pid, includeDispatched: false,
+          });
+          if (!["worker_slots_full", "target_session_busy"].includes(outcome.reason)) break;
+          await new Promise(resolve => setTimeout(resolve, delay));
+          delay = Math.min(1500, delay * 2);
+        }
         process.exit(0);
       } catch (err) {
         failAndExit(err);

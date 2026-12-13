@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.11.0 — Adaptive Teamwork
+
+- Use `$throughline-boost`, `$throughline-swarm` and `$throughline-teamwork`. The Bridge accepts legacy spellings and keeps saved run IDs and bindings.
+- Let research questions, independent evidence and dependencies determine team size. New plans use adaptive capacity unless a ceiling is specified. Large teams can work on distinct read-only questions before synthesis.
+- The Bridge starts independent deliveries concurrently, refills vacancies and checks capacity across workers sharing a database. Active work survives reduced availability. [Scheduling and constraints](docs/throughline.md#adaptive-teams)
+
 ## v1.10.0 — Scientific priorities and inline delivery
 
 - Discovery, Boost, Swarm and Teamwork put the scientific question, actual contribution, critical inference and discriminating experiment first. The default response includes reproducible evidence in the conversation. Creating supplementary files requires a specific user request for this task.

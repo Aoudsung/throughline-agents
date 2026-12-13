@@ -469,9 +469,10 @@ export class MemoryRepositories {
     return this.getRoute(route.task_id, route.to_agent);
   }
 
-  listRoutes({ enabledOnly = false } = {}) {
+  listRoutes({ enabledOnly = false, inFlightOnly = false } = {}) {
     let items = [...this._state.routes.values()];
     if (enabledOnly) items = items.filter((r) => Boolean(r.enabled));
+    if (inFlightOnly) items = items.filter(r => Number(r.in_flight) === 1);
     return items.map(deepClone);
   }
 

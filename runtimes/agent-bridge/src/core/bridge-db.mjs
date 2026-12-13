@@ -434,7 +434,7 @@ export class BridgeDatabase {
       (process.env.CODEX_BIN ? "cli_resume" : null) ||
       "host_poll";
 
-    if (effectiveDriver === "manual") return;
+    if (effectiveDriver === "manual" || process.env.BRIDGE_WAKEUP_DAEMON_PROCESS === "1") return;
 
     let daemonHandle = null;
     try {

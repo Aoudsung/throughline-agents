@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { rootCommandRules } from "./model.mjs";
+import { waveCapacity } from "./worker-capacity.mjs";
 import { normalizeReviewPacket } from "../core/review-packet.mjs";
 import { validateWriteRootExclusivity } from "./intake.mjs";
 import { collaborationSessionAttested, expandDynamicCollaborationTrack, reviewFinding, verifyFindingCoverage } from "./collaboration-playbook.mjs";
@@ -385,15 +386,22 @@ function normalizePlan(engine, task, requestedMode, input, allowPendingBindings)
   validateTrackExclusivity(engine, task, steps, ancestors, new Set(bindings.keys()));
   if (plan.collaboration && !allowPendingBindings) throw new Error("Use the collaboration recipe entry point to set work run collaboration metadata");
   return { ...selected, members, steps, requirements: normalizeRequirements(task, plan.requirements, stepIndex), bindings,
-    ...(plan.collaboration && { collaboration: normalizeCollaboration(plan.collaboration) }),
+    ...(plan.collaboration && { collaboration: normalizeCollaboration(plan.collaboration, steps.length) }),
   };
 }
 
-function normalizeCollaboration(value) {
+function normalizeCollaboration(value, stepCount) {
   const fields = ["schemaVersion", "mode", "route", "domain", "originalPrompt", "objective", "brief", "requestedStrategy", "milestones", "roles", "boostPairs", "finalStepId", "comparisonProtocol"];
-  const encoded = value && JSON.stringify(Object.fromEntries(fields.filter(key => Object.hasOwn(value, key)).map(key => [key, value[key]])));
-  if (!value || typeof value !== "object" || Array.isArray(value) || !encoded || Buffer.byteLength(encoded) > 64 * 1024) {
-    throw new Error("Work plan collaboration must be a JSON object up to 64 KiB");
+  const metadata = value && Object.fromEntries(fields.filter(key => Object.hasOwn(value, key)).map(key => [key, value[key]]));
+  // Detailed track instructions are already stored with the steps. Retain
+  // stage membership for partial acceptance without a duplicate copy.
+  if (Array.isArray(metadata?.milestones)) metadata.milestones = metadata.milestones.map(({tracks, ...stage}) => stage);
+  const encoded = metadata && JSON.stringify(metadata);
+  // Keep bounded metadata per validated step. A fixed total byte allowance
+  // would silently impose a headcount limit on a wide, fully reviewed plan.
+  const byteBudget = (64 + stepCount) * 1024;
+  if (!value || typeof value !== "object" || Array.isArray(value) || !encoded || Buffer.byteLength(encoded) > byteBudget) {
+    throw new Error("Work plan collaboration exceeds the base and per-step metadata allowance");
   }
   const result = JSON.parse(encoded);
   if (result.comparisonProtocol !== undefined) result.comparisonProtocol = normalizeComparisonProtocol(result.comparisonProtocol);
@@ -432,15 +440,20 @@ function refresh(engine, run, incoming = null) {
         { receiptId: step.receipt.receiptId, stepVersion: step.version };
     }
   }
-  const capacity = run.collaboration?.requestedStrategy?.maxParallel;
-  if (Number.isInteger(capacity) && capacity > 0) {
+  if (run.collaboration) {
     const busy = new Set();
     const candidates = run.steps.filter(step => ["ready", "pending_binding"].includes(step.status));
-    candidates.sort((left, right) => Number(previouslyReady.has(right.stepId)) - Number(previouslyReady.has(left.stepId)) ||
-      Number(right.status === "ready") - Number(left.status === "ready"));
-    for (const step of candidates) {
+    const workers = candidates.filter(step => {
       const member = members.get(step.memberId);
-      if (member.agent && member.conversationId === run.leadSessionId && (!run.leadAgent || member.agent === run.leadAgent)) continue;
+      return !(member.agent && member.conversationId === run.leadSessionId && (!run.leadAgent || member.agent === run.leadAgent));
+    });
+    const demand = new Set(workers.map(step => step.memberId)).size;
+    const occupied = workers.filter(step => previouslyReady.has(step.stepId)).length;
+    run.scheduling = waveCapacity(run.collaboration.requestedStrategy, demand, occupied, undefined, run.hostSlots);
+    const capacity = run.scheduling.limit;
+    workers.sort((left, right) => Number(previouslyReady.has(right.stepId)) - Number(previouslyReady.has(left.stepId)) ||
+      Number(right.status === "ready") - Number(left.status === "ready"));
+    for (const step of workers) {
       if (busy.has(step.memberId) || (busy.size >= capacity && !previouslyReady.has(step.stepId))) {
         step.status = "queued";
       } else {
@@ -448,11 +461,35 @@ function refresh(engine, run, incoming = null) {
       }
     }
   }
+  if (run.scheduling) {
+    run.scheduling.occupied = run.steps.filter(step => step.status === "ready" && step.stepId !== run.collaboration.finalStepId).length;
+    run.scheduling.available = run.steps.filter(step => step.status === "pending_binding" && step.stepId !== run.collaboration.finalStepId).length;
+  }
   run.readySteps = run.steps.filter(step => step.status === "ready").map(step => step.stepId);
   run.bindingNeededSteps = run.steps.filter(step => step.status === "pending_binding").map(step => step.stepId);
   run.queuedSteps = run.steps.filter(step => step.status === "queued").map(step => step.stepId);
   run.status = run.acceptance ? "completed" :
     run.steps.every(step => step.receipt) ? "awaiting_acceptance" : "active";
+}
+
+// Resume can release additional ready work when resources return even if no
+// worker has finished. A status read never writes, or changes a task version.
+export function rebalanceWorkRun(engine, task, actor, hostSlots) {
+  const previous = task.metadata.workRun;
+  if (previous?.status !== "active" || !previous.collaboration || engine.getControlState().paused ||
+      !isWorkRunLead(task, previous, actor) || terminal.has(task.status)) return;
+  const run = structuredClone(previous);
+  // The bound Lead may observe tighter provider/session availability than
+  // Node can see. This never raises an approved limit or changes the plan.
+  if (hostSlots !== undefined) run.hostSlots = hostSlots;
+  refresh(engine, run);
+  const changed = run.hostSlots !== previous.hostSlots ||
+    run.steps.some((step, i) => step.status !== previous.steps[i].status);
+  if (!changed) return { ...workRunOverview(engine, task, actor), scheduling: run.scheduling };
+  run.version++;
+  const saved = saveRun(engine, task, run);
+  emitReady(engine, saved, run, previous.steps);
+  return workRunOverview(engine, saved, actor);
 }
 
 export function saveRun(engine, task, run) {
@@ -578,6 +615,7 @@ export function startWorkRun(engine, args) {
     }
     const run = {
       runId: task.id, taskId: task.id, requestedMode, version: 1, ...plan, leadSessionId, leadAgent: task.from_agent,
+      ...(plan.collaboration && { hostSlots: args.hostSlots ?? null }),
       contractVersion: task.metadata.workflow.contract.version,
       acceptor: task.metadata.workflow.contract.acceptor,
       acceptorFollowsLead: task.metadata.workflow.contract.acceptor === task.from_agent,
@@ -729,8 +767,11 @@ function addCollaborationTrack(engine, task, run, track) {
   const final = run.collaboration?.finalStepId;
   // Route new parallel contributions through the existing integration by default.
   // An explicit dependency remains authoritative for follow-up checks on that result.
-  const integration = run.collaboration?.mode === "swarm" && !requested.length
-    && run.steps.find(item => item.stepId === "swarm-integrate");
+  const mergeId = run.collaboration?.route === "discovery" ? "recommendation"
+    : run.collaboration?.mode === "swarm" ? "swarm-integrate"
+    : run.collaboration?.mode === "teamwork" ? "verdict" : null;
+  const integration = !requested.length && mergeId && !getAncestors(run.steps).get(gate).has(mergeId)
+    && run.steps.find(item => item.stepId === mergeId);
   const downstream = new Set(integration ? [integration.stepId] : final ? [...requested, final] : requested);
   const revised = new Set();
   for (const id of downstream) {

@@ -14,7 +14,7 @@
 | 验收 | `bridge_deliver(action="accept")` | `bridge_accept_task_delivery` |
 
 1. **主控接题。** 调用 `open`，带上题面原文 `objective`、`mode`、`eventId` 和授权范围。用返回的根 `taskId` 及新 `eventId` 执行 `plan`。同一次调用重试时键与参数保持不变。旧运行直接 `resume`。
-2. **把验收条件落实到工作。** 新版技能使用 `specification.requireChecks: true`。Boost 按实际目标选 `route`，打磨方案用 `improvement`、查因用 `investigation`、交付代码修复用 `coding`。Swarm 的 `tracks` 彼此独立，可把高风险分支标为 `mode: "boost"` 提前复核。Teamwork 按交付类型选[执行路径](../../teamwork/references/execution-paths.md)，已有里程碑用 `milestones` 的 `dependsOn` 明示依赖。`discovery` 自动生成只读研究发现计划，省略 `milestones`、`tracks` 和 `integration`。研究分歧见[证据和下一步](research-focus.md)。
+2. **把验收条件落实到工作。** 新版技能使用 `specification.requireChecks: true`。Boost 按实际目标选 `route`，打磨方案用 `improvement`、查因用 `investigation`、交付代码修复用 `coding`。Swarm 的 `tracks` 彼此独立，可把高风险分支标为 `mode: "boost"` 提前复核。Teamwork 按交付类型选[执行路径](../../throughline-teamwork/references/execution-paths.md)，已有里程碑用 `milestones` 的 `dependsOn` 明示依赖。`discovery` 自动生成只读研究发现计划，省略 `milestones`、`tracks` 和 `integration`。研究分歧见[证据和下一步](research-focus.md)。
 3. **主控记录授权。** Teamwork 执行 `approve`。题面覆盖的工作用 `approval.type="existing_authorization"`、`sourceRefs=["task:<根ID>:original-request"]`、`successCriteria` 和必要约束。明确确认的范围可用 `confirmed`。新版批准绑定计划和合同，改变阶段、要求或比较协议后需用新事件键重录。已有授权够用时由主控处理。
 4. **先开能做的部分。** 通过 `start` 提交 `bindings: {成员ID: {taskId: 子任务ID}}`，也可先空绑定再逐个 `bind`。建子任务传 `collaborationTaskId=根ID` 继承禁止操作，只给必要的读写范围。compact 可传 `sourceRecordIds` 支持失效告警。真实成员在自己的会话中以 **子任务 ID** 认领，`collaborationTaskId` 始终为根 ID。后续绑定用根 ID、`eventId`、当前 `runVersion`、`memberId`、`memberTaskId`。
 5. **成员读取并交付。** 绑定后用 **根 ID** 和分配的 `stepId` 读 `brief`。核对 `step.inputs`、`sourceInputs` 中的原件和 `retest` 中的历史失败用例。新版可直接复用 `step.receiptTarget` 的四个字段。手填时 `taskId`、`runId` 都填根 ID，传 `stepId`、实际 `stepVersion`、稳定 `receiptId`、`outcome`、`summary` 及可复查的证据引用。结果较短可直接放在摘要里。较长的结果提供获准读取的精确文件位置、版本或补丁 ID。已交普通回执的成员可继续绑定，复用候选并补交当前步骤证据。
@@ -30,7 +30,7 @@
 
 ### 编写执行计划
 
-`specification` 描述真实工作切分。Swarm 用 `tracks`，除自动生成计划的 `discovery` 外，Teamwork 用 `milestones`，需要整合交付时可选填 `integration`。每个条目有 `id`、`title`、`objective`、`deliverable`、字符串 `acceptance`、可选的 `writeRoots` 和 `dependsOn`。顶层 `requirements` 用 `{id, description}` 把每项用户要求写成终验依据，`maxParallel` 记录获准的并发上限。Teamwork 里程碑可以标为 `mode: "boost"` 或 `mode: "swarm"`，后者可有各自的 `tracks`。当用户要求每个实质任务都用 Boost 时，传 `strategy: {boostScope: "substantive_tracks"}`，并在简报中明确应挑战的候选和验收的证据。显式大团队在同一个 `strategy` 里写 `teamSize: "large"`。查阅工具 schema 选取与实际交付匹配的 `route`。
+`specification` 描述真实工作切分。Swarm 用 `tracks`，Teamwork 可以用 `tracks` 组织只读独立研究，也可以用 `milestones` 表达阶段依赖。`discovery` 接受追加的只读问题，自行安排整合和复核。需要整合交付时可选填 `integration`。每个条目有 `id`、`title`、`objective`、`deliverable`、字符串 `acceptance`、可选的 `writeRoots` 和 `dependsOn`。顶层 `requirements` 用 `{id, description}` 把每项用户要求写成终验依据，`maxParallel` 默认按资源调整，只有明确的并发上限才填写正整数。Teamwork 里程碑可以标为 `mode: "boost"` 或 `mode: "swarm"`，后者可有各自的 `tracks`。当用户要求每个实质任务都用 Boost 时，传 `strategy: {boostScope: "substantive_tracks"}`，并在简报中明确应挑战的候选和验收的证据。显式大团队在同一个 `strategy` 里写 `teamSize: "large"`。查阅工具 schema 选取与实际交付匹配的 `route`。
 
 若当前会话没有 Lead 工具、身份显示为别的客户端或缺少真实宿主会话绑定，检查项目内的 Lead 配置和正常会话启动方式。安装版从工作区运行 `python3 .agents/skills/codex-research-orchestrator/scripts/research_setup.py doctor --project . --client codex`；执行获准的 `connect` 和宿主重新加载，再检查实际身份和路由。会话 ID 来自宿主或执行器。普通模式可继续做本地有权处理的工作，显式多人模式需要如实说明剩余绑定或权限缺口。
 
@@ -44,7 +44,7 @@ python3 .agents/skills/codex-research-orchestrator/scripts/research_setup.py col
 
 ### 同一个请求只建立一次运行
 
-`$codex_boost` 和 `/boost` 都选择 `boost` 模式。`$codex_swarm`、`$codex_teamwork` 也分别对应 `swarm`、`teamwork`。保留用户原文，统一用 `bridge_collaborate` 开始或恢复。已有 `taskId` 先读原运行状态。使用 Bridge 的任务不另外建立独立看板，既有独立看板继续从其原始记录恢复。
+`$throughline-boost` 和 `/boost` 都选择 `boost` 模式。`$throughline-swarm`、`$throughline-teamwork` 也分别对应 `swarm`、`teamwork`。保留用户原文，统一用 `bridge_collaborate` 开始或恢复。已有 `taskId` 先读原运行状态。使用 Bridge 的任务不另外建立独立看板，既有独立看板继续从其原始记录恢复。
 
 ### 每位成员单独选档
 
@@ -53,6 +53,14 @@ python3 .agents/skills/codex-research-orchestrator/scripts/research_setup.py col
 - 原生子代理可用 `bridge_dispatch(action="plan_only", target="codex", model=目标模型, prompt=该成员的任务)`。把返回的 `plan.spawnArgs` 原样传给 `spawn_agent`，并提供 `task_name`、适用角色和完整任务消息。旧接口 `bridge_plan_dispatch` 的字段在返回值顶层。
 - Bridge 成员把同一个 `planId` 传给 `create_task` 或直接执行，续跑使用原 `taskId`。同一任务的同一步骤、重试和唤醒复用原决定。新成员、新步骤和分叉各自选档。一个 `planId` 只绑定一个任务。
 - 复核时查看 `effortRouting.source` 与选定档位。只在执行器提供记录时报告实际档位。
+
+## 按研究问题分配并发
+
+先根据现有证据决定分工。不同来源、竞争预测、因果混杂、理论边界、复现和消融可能独立改变结论。同一份信息换个标题没有增加独立证据。超大规模请求应尽量找全能并行推进的实质问题。使用顶层 `tracks` 表达这些读权限内的研究分支，或把独立工作放进 `mode: "swarm"` 的里程碑。明确列出真正的依赖。只有可以分别交付、复核和改变判断的工作才拆分。
+
+`requestedStrategy.maxParallel` 默认为 `"auto"`。`scheduling.demand` 只统计当前依赖满足的独立工作成员，`limit` 是本轮容量，`occupied` 统计已就绪且已绑定的名额，`available` 表示还可绑定的就绪成员数。已就绪不代表模型已开始推理。读取 `resume` 的 `bindingNeeded` 和 `resumeTargets`，同批处理能启动的分支。每次交付、阻塞或返修后立即补位。不要等待最慢的成员才检查新工作。
+
+若宿主明确报告会话额度，主控在初次 `plan` 传 `specification: {"hostSlots": N}`，随后用 `resume` 更新当前可用工作成员总量（含已在做的成员，不含主控）。零表示暂停新增，填 `null` 恢复自动。该值只能收窄已批准的范围。用户指定的 `maxParallel` 继续生效。额度降低时保留现有工作，待释放后再补位。宿主未给出额度时，按实际可用会话与 Bridge 的资源估算共同决定，遇到拒绝先处理手头证据与待办，不能声称计划里所有人都跑过。
 
 ## 大团队与逐任务 Boost
 

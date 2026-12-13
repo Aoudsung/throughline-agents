@@ -505,7 +505,7 @@ test("discovery releases two waves, revises challenged evidence and accepts the 
     ...scouts, "shortlist", ...challengers, "recommendation", "lead-check",
   ]);
   assert.ok(plan.plan.steps.every(step => step.writeRoots.length === 0));
-  assert.equal(plan.plan.collaboration.requestedStrategy.maxParallel, 3);
+  assert.equal(plan.plan.collaboration.requestedStrategy.maxParallel, "auto");
   await f.lead("collaborate", { action: "plan", taskId, specification: { requireChecks: false } }, /requires observed checks/);
   await f.lead("collaborate", { action: "start", taskId, eventId: "start" }, /needs_approval/);
   const approved = await f.lead("collaborate", { action: "approve", taskId, eventId: "approve", approval: {
@@ -845,4 +845,67 @@ test("compact workers receive valid receipt targets while the Lead sees other av
     summary:"Column A is present",evidence:["input.csv:1"]});
   assert.equal(done.result.mode,"swarm");
   assert.deepEqual(done.result.bindingNeededSteps,["track-b"]);
+});
+
+test("Teamwork rebalances a live, approved run without reapproval or eviction",async t=>{
+  const previous = process.env.BRIDGE_MAX_WORKERS;
+  t.after(()=>{if(previous===undefined)delete process.env.BRIDGE_MAX_WORKERS;else process.env.BRIDGE_MAX_WORKERS=previous;});
+  const f=setup(t);
+  const objective="$throughline-teamwork 请使用超大规模多智能体协作，分析研究方案，核对消融、置信区间、数据泄漏和鲁棒性。";
+  const opened=await f.lead("collaborate",{action:"open",objective,eventId:"open",cwd:f.project});
+  const {taskId}=opened;
+  assert.equal(opened.route,"discovery");
+  assert.ok(opened.scheduling.demand>3);
+  const approved=await f.lead("collaborate",{action:"approve",taskId,eventId:"approve",approval:{
+    type:"existing_authorization",sourceRefs:[opened.intake.sourceRef],successCriteria:["Resolve the offset under matched controls"],
+  }});
+  process.env.BRIDGE_MAX_WORKERS="1";
+  const {run}=await f.lead("collaborate",{action:"start",taskId,eventId:"start"});
+  assert.equal(run.bindingNeededSteps.length,1);
+  const lead=()=>f.lead("collaborate",{action:"resume",taskId});
+  const resize=hostSlots=>f.lead("collaborate",{action:"resume",taskId,specification:{hostSlots}});
+  const saturated=await resize(0);
+  assert.equal(saturated.nextAction.action,"wait_for_capacity");
+  assert.equal(saturated.run.bindingNeededSteps.length,0);
+  assert.equal((await lead()).run.version,saturated.run.version);
+  process.env.BRIDGE_MAX_WORKERS="8";
+  const limited=await resize(2);
+  assert.ok(limited.run.bindingNeededSteps.length<=2);
+  const expanded=await resize(null);
+  assert.equal(expanded.run.collaboration.brief.planFingerprint,approved.approval.planFingerprint);
+  assert.equal(expanded.run.bindingNeededSteps.length,Math.min(expanded.run.scheduling.limit,expanded.run.scheduling.demand));
+  const owners=new Map();
+  let current=expanded.run;
+  for(const stepId of expanded.run.bindingNeededSteps){
+    const role=approved.roleBriefs.find(r=>r.stepId===stepId);
+    const owner=await f.provision(taskId,role);
+    current=(await f.bind(taskId,current,role,owner.memberTaskId)).run;
+    owners.set(stepId,owner);
+  }
+  process.env.BRIDGE_MAX_WORKERS="1";
+  const shrunk=(await lead()).run;
+  assert.deepEqual(shrunk.readySteps,current.readySteps);
+  assert.equal(shrunk.bindingNeededSteps.length,0);
+  for(const [stepId,owner] of owners)await deliver(owner.worker,taskId,stepId,1,stepId+"-evidence");
+  const next=await lead();
+  assert.equal(next.run.bindingNeededSteps.length,1);
+  assert.equal(next.run.scheduling.limit,1);
+  assert.ok(next.run.queuedSteps.length+next.run.bindingNeededSteps.length===opened.scheduling.demand-owners.size);
+});
+
+test("wide authored Teamwork starts with only the available slots, even when the plan exceeds 64 KiB",async t=>{
+  const f=setup(t);
+  const objective="$throughline-teamwork Use a large team. Use /throughline-boost for each assignment.";
+  const opened=await f.lead("collaborate",{action:"open",objective,eventId:"open",cwd:f.project});
+  const {taskId}=opened;
+  const tracks=Array.from({length:120},(_,i)=>track("effect-"+i,"Separate exposure in cohort "+i));
+  const plan=await f.lead("collaborate",{action:"approve",taskId,eventId:"approve",
+    specification:{route:"research",tracks,maxParallel:5},
+    approval:{type:"existing_authorization",sourceRefs:[opened.intake.sourceRef],successCriteria:["Estimate cohort differences"]}});
+  assert.ok(Buffer.byteLength(JSON.stringify(plan.plan.collaboration)) > 65536);
+  const {run}=await f.lead("collaborate",{action:"start",taskId,eventId:"start"});
+  assert.equal(run.scheduling.demand,tracks.length);
+  assert.equal(run.bindingNeededSteps.length,Math.min(5,run.scheduling.maxWorkers));
+  assert.equal(run.queuedSteps.length+run.bindingNeededSteps.length,tracks.length);
+  assert.equal(run.members.filter(m=>!m.pendingBinding).length,1);
 });

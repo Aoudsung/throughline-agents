@@ -143,7 +143,7 @@ test("Workbench creates a durable exact Teamwork intake, capability-binds a host
   assert.match(vm.runInContext("collaborationBoardMarkup({board})", context), /&lt;&lt;b&gt;&gt;/);
 });
 
-test("Workbench discovery prompt saves a read-only nine-step request awaiting Lead approval", async t => {
+test("Workbench discovery prompt saves a read-only research plan awaiting Lead approval", async t => {
   environment(t);
   const project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "workbench-discovery-")));
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
@@ -179,7 +179,9 @@ test("Workbench discovery prompt saves a read-only nine-step request awaiting Le
   const lead = session(t, path.join(project, ".agent-bridge/bridge.sqlite"), "discovery-lead");
   const claimed = await lead("collaborate", { action: "claim_lead", taskId, eventId: "claim", claimKey: staged.collaboration.claimKey });
   assert.equal(claimed.state, "needs_approval");
-  assert.equal(claimed.plan.steps.length, 9);
+  assert.equal(claimed.plan.collaboration.requestedStrategy.maxParallel, "auto");
+  assert.ok(claimed.plan.steps.some(step => step.stepId === "anomalies"));
+  assert.equal(claimed.plan.steps.at(-1).stepId, "lead-check");
   await lead("collaborate", { action: "start", taskId, eventId: "start" }, /needs_approval/);
 });
 

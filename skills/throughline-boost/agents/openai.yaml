@@ -1,0 +1,4 @@
+interface:
+  display_name: "Throughline Boost"
+  short_description: "Strengthen a research claim by testing a rival"
+  default_prompt: "Use $throughline-boost to challenge this mechanism and develop a stronger explanation from the evidence."

@@ -52,6 +52,14 @@ In a connected host session, `$throughline` can open the team request. For a dir
 
 The discovery steps have read-only project access. A formal experiment with write access needs an appropriately scoped assignment. [How agents develop the proposal](../skills/throughline/references/discovery.md) describes the evidence and handoffs. Only actual observations belong in a check. The workspace can display a plain-language recommendation or structured proposal.
 
+## Adaptive teams
+
+The Lead assigns work by independent evidence, scientific value and actual prerequisites. An explicit large-team request broadens the search for competing mechanisms, controls and boundary cases. A narrow question can remain small. Supply independent read-only `specification.tracks` to cover the project's specific research questions. For dependencies or exclusive file ownership use `milestones`. Each track identifies an objective, deliverable and check. A new observation can justify another independent track during the run.
+
+By default `maxParallel` is `"auto"`. The plan and approval describe work and constraints. The transient `scheduling` estimate lives outside the approval fingerprint. The Bridge samples available CPU parallelism, recent load and available memory. `BRIDGE_WORKER_MEMORY_MB` controls the estimated memory per worker (512 MiB by default). `BRIDGE_MAX_WORKERS` and a numeric `specification.maxParallel` are optional ceilings. The Lead can supply a tighter total worker allowance at planning and later via `resume` with `specification.hostSlots` (zero suspends further admissions, null restores automatic sizing). Existing workers finish during contraction. A read-only status call leaves scheduling unchanged.
+
+The daemon overlaps independent wakeups, preserves per-task ordering and reserves a slot for user-initiated work. A transaction also checks active routes within the shared database before a worker claims a message. Workbench counts for bound sessions, eligible work and in-flight deliveries describe different events. Local estimates cannot reveal every external provider quota or guarantee a model turn. Actual execution always depends on the host.
+
 ## How the parts fit
 
 | Component | Responsibility | Entry point |
@@ -80,7 +88,7 @@ This reuses the existing SQLite format. It creates no research charter or experi
 The GitHub project is now [Aoudsung/throughline-agents](https://github.com/Aoudsung/throughline-agents). Existing installations keep their data and update paths. If you cloned the old repository, point that checkout at the new address with `git remote set-url origin https://github.com/Aoudsung/throughline-agents.git`.
 
 - In v1.9.0, new work uses research defaults. Existing v1.8.0 domain files and historical tasks stay in place. The installer backs up and retires unmodified managed general, writing and engineering skills on upgrade. It preserves local customizations.
-- `$codex-research-orchestrator` still opens the research workflow. `$boost`, `$swarm` and `$teamwork` retain their names.
+- `$codex-research-orchestrator` still opens the research workflow. Use `$throughline-boost`, `$throughline-swarm` and `$throughline-teamwork`. The Bridge parser still accepts the previous short and `codex_` spellings. Update direct paths to use the renamed directories.
 - `.research-orchestrator/update.py` and the existing installation receipt remain valid. The new installed CLI is `.agents/skills/throughline/scripts/throughline.py`. Both use the same installer and project data.
 - Keep `.agent-bridge/`, `.research-memory/`, `.research-orchestrator/`, `.throughline/` and host settings private. Leave existing MCP tool names, project paths and databases in place.
 - The optional [manual publisher](local-sync.md) still uses `cro-sync`. A repository rename alone does not update installed copies.

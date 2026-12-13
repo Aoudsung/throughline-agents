@@ -1,3 +1,4 @@
+import { workerCapacity } from "../domain/worker-capacity.mjs";
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -147,6 +148,7 @@ export function collaborationSummary(task, { intake, planned, run = null, transp
   return {
     taskId: run?.taskId ?? task.id, mode, route: current?.route ?? planned?.route ?? null,
     phase, next, leadAgent: run?.leadAgent ?? task.from_agent ?? task.fromAgent, leadBound,
+    scheduling: run?.scheduling ?? planned?.scheduling ?? null,
     strategy, approval: approval ? { type: approval.type, sourceRefs: approval.sourceRefs, successCriteria: approval.successCriteria } : null,
     constraints: brief?.constraints ?? planned?.planningBrief?.constraints ?? intake?.constraints ?? [],
     attached: current?.brief.attachmentRefs ?? approval?.attachmentRefs ?? [],
@@ -429,6 +431,21 @@ export function pageResult(items, hasMore, last, signature) {
   return { items, hasMore, nextCursor: hasMore ? Buffer.from(JSON.stringify({ signature, ...last })).toString('base64url') : null };
 }
 
+// A running daemon may have a different environment from this HTTP server.
+// Read only its current numeric allowance, never its task IDs or host settings.
+function observedCapacity(dbPath) {
+  try {
+    const file = path.join(path.dirname(dbPath), "wakeup-daemon.json");
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 256 * 1024) return null;
+    const state = JSON.parse(fs.readFileSync(file, "utf8"));
+    const age = Date.now() - Date.parse(state.heartbeatAt);
+    const limit = state.slots?.maxWorkers;
+    if (state.dbPath === dbPath && age >= 0 && age < 10000 && Number.isSafeInteger(limit) && limit > 0) return limit;
+  } catch { /* Offline desktops fall back to the same host estimate. */ }
+  return null;
+}
+
 export class ProjectReader {
   constructor(project, { bridgeDb } = {}) {
     this.project = fs.realpathSync(project);
@@ -623,7 +640,7 @@ export class ProjectReader {
     return { ...value, offset, hasMore: offset + limit < value.totalLength, sourceLabel: `${kind}:${id}${kind === 'task' ? `:${field}` : ''}` };
   }
   snapshot() {
-    const maxWorkers = Math.max(1, Number(process.env.BRIDGE_MAX_WORKERS || 4));
+    const { maxWorkers } = workerCapacity();
     const sources = {}, totals = { tasks: null, messages: null, patches: null, validations: null, memoryRecords: null };
     const data = {
       recentTasks: [], recentActivity: [], recentEvidence: [], participants: [], exchanges: [],
@@ -669,7 +686,9 @@ export class ProjectReader {
             };
 
             const routes = tableExists(db, 'wakeup_routes') ? db.prepare('SELECT * FROM wakeup_routes').all() : [];
-            data.slots = { maxWorkers, humanReservedSlots: 1, inFlightRoutes: routes.filter(r => Number(r.in_flight) === 1).length };
+            const live = observedCapacity(sourcePath);
+            data.slots = { maxWorkers: live ?? maxWorkers, source: live ? "daemon" : "estimate",
+              humanReservedSlots: 1, inFlightRoutes: routes.filter(r => Number(r.in_flight) === 1).length };
 
             const activeTasks = db.prepare(`SELECT ${SPECS.tasks.select} FROM tasks
               WHERE status NOT IN ('completed','cancelled') AND (

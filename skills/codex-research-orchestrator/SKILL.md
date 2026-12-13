@@ -3,7 +3,7 @@ name: codex-research-orchestrator
 description: Continue existing research projects with their evidence, constraints and agent sessions intact. Use this compatibility entry for Codex Research Orchestrator requests, research memory, reproducible experiments and scientific review.
 license: MIT
 metadata:
-  version: "1.10.0"
+  version: "1.11.0"
 ---
 
 # Throughline Research · research workflow and compatibility entry

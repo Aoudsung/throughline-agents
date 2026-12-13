@@ -1,0 +1,4 @@
+interface:
+  display_name: "Throughline Teamwork"
+  short_description: "Coordinate research discovery and milestone review"
+  default_prompt: "Use $throughline-teamwork to coordinate this investigation through independent checks and a final research decision."

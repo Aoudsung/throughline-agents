@@ -3,7 +3,7 @@ name: throughline
 description: Throughline (主线) coordinates multiple agents to discover original, consequential and testable research proposals. Use to find a new scientific direction, challenge novelty against prior work or decide which hypothesis deserves a first experiment.
 license: MIT
 metadata:
-  version: "1.10.0"
+  version: "1.11.0"
 ---
 
 # Throughline · 主线
@@ -26,7 +26,7 @@ For a durable choice, the Lead can record the consequence for the central claim 
 
 Read the [discovery guide](references/discovery.md). Assign separate first readings of prior work, anomalous observations and rival mechanisms. Bring the strongest questions to fresh critics. Ask them to test the scientific value, try simpler explanations and improve the proposal. Run inexpensive discriminating checks now within scope. If a mechanism fails, keep the valuable question and construct a replacement with a different prediction.
 
-For an authorized Bridge run, open `bridge_collaborate` with `objective` equal to `/discover ` followed by the original request. Pass an existing `$throughline` or `/discover` prefix through once. Alternatively preserve the verbatim objective with `mode="teamwork"` and plan with `specification.route="discovery"`. Reuse an existing run on resumption. Follow [Teamwork](../teamwork/SKILL.md) for handoffs. Respect an explicit request for [Boost](../boost/SKILL.md) on one candidate or [Swarm](../swarm/SKILL.md) on independent questions.
+For an authorized Bridge run, open `bridge_collaborate` with `objective` equal to `/discover ` followed by the original request. Pass an existing `$throughline` or `/discover` prefix through once. Alternatively preserve the verbatim objective with `mode="teamwork"` and plan with `specification.route="discovery"`. Reuse an existing run on resumption. Follow [Teamwork](../throughline-teamwork/SKILL.md) for handoffs. Respect an explicit request for [Boost](../throughline-boost/SKILL.md) on one candidate or [Swarm](../throughline-swarm/SKILL.md) on independent questions.
 
 Use [per-member routing](../codex-research-orchestrator/references/work-modes.md#每位成员单独选档) and the project's [model and isolation rules](../codex-research-orchestrator/references/collaboration.md). For native Codex members pass `plan.spawnArgs` unchanged with the role and complete assignment. For Bridge workers reuse the matching `planId`. If independent work cannot run, identify the missing check and continue the authorized analysis without claiming independent review.
 

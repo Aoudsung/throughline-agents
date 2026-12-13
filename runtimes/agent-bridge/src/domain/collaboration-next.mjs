@@ -23,6 +23,7 @@ export function collaborationNextAction(task, run, { paused = false, resumeStepI
   if (resumeStepIds.length) return { action: "resume_bound_workers", stepIds: resumeStepIds, ...extra };
   if (ready.length) return { action: "continue_workers", stepIds: ready.map(step => step.stepId), ...extra };
   if (binding.length) return { action: "provision_members", stepIds: binding, ...extra };
+  if (run.scheduling?.limit === 0 && run.queuedSteps?.length) return { action: "wait_for_capacity", ...extra };
   if (blockers.length) return { action: "resolve_blocker", stepIds: blockers.map(b => b.stepId), blockers };
   return { action: "inspect_dependencies" };
 }

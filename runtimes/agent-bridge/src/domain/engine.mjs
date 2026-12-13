@@ -1,5 +1,6 @@
 import * as workflow from './task-workflow.mjs';
 import { isDiscoveryRequest } from "./collaboration-playbook.mjs";
+import { workerCapacity } from "./worker-capacity.mjs";
 import { startWorkRun, assertWorkRunTaskReady, workRunOverview } from './work-run.mjs';
 import * as memberTransport from "./member-transport.mjs";
 import crypto from "node:crypto";
@@ -2225,6 +2226,19 @@ export class BridgeEngine {
       );
       const pendingRows = envelope.messages;
 
+      // The resident scheduler and one-shot workers can race for a route.
+      // Reserve capacity in the same write transaction as the claim. A busy
+      // session is not a failed delivery and must never receive parallel turns.
+      const busy = this.repos.listRoutes({ inFlightOnly: true }).filter(r =>
+        !r.worker_pid || this.isPidAlive(Number(r.worker_pid)));
+      if (busy.some(r => r.to_agent === refreshed.to_agent &&
+          r.target_session_id === refreshed.target_session_id)) {
+        return { claimed: false, reason: "target_session_busy" };
+      }
+      const human = bypassCircuitBreaker || pendingRows.some(m => m.metadata?.userInitiated);
+      if (busy.length >= workerCapacity().maxWorkers + (human ? 1 : 0)) {
+        return { claimed: false, reason: "worker_slots_full" };
+      }
       const lockedRoute = this.repos.putRoute({
         ...refreshed,
         in_flight: 1,

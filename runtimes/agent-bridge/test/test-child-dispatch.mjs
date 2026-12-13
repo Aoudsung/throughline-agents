@@ -93,7 +93,7 @@ test("direct exec, fork, review, automatic target and re-use select before start
 test("all collaboration spellings map to the same mode and preserve the original request",()=>{
   for (const mode of ["boost","swarm","teamwork"]) {
     const reference=parseCollaborationIntent("/"+mode+" Check the results.");
-    for(const alias of ["/"+mode,"$codex_"+mode,"/codex_"+mode,"[/codex_"+mode+"](slashCommand;codex_"+mode+")"]) {
+    for(const alias of ["/"+mode,"$"+mode,"$throughline-"+mode,"/throughline-"+mode,"[/throughline-"+mode+"](slashCommand;throughline-"+mode+")","$codex_"+mode,"/codex_"+mode,"[/codex_"+mode+"](slashCommand;codex_"+mode+")"]) {
       const text=alias+" Check the results.";
       assert.equal(isCollaborationCommand(text),true);
       const intent=parseCollaborationIntent(text);

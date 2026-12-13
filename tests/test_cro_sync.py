@@ -124,6 +124,27 @@ class SyncTests(unittest.TestCase):
         for key in keys[:2]:
             self.assertEqual(sync.data(self.home / key), OLD)
 
+    def test_renamed_modes_retire_clean_copies_and_preserve_private_variants(self):
+        previous = {}
+        desired = {}
+        for folder, prefix in (("p/.agents/skills/", ""), (".codex/skills/", "codex_")):
+            for mode in sync.SHORT_MODES:
+                key = folder + prefix + mode + "/SKILL.md"
+                previous[key] = OLD
+                sync.atomic(self.home / key, OLD)
+                desired[folder+"throughline-"+mode+"/SKILL.md"] = ("skills", NEW)
+        desired["p/.research-orchestrator/install.json"] = ("p", NEW)
+        desired[".local/share/agent-bridge/release-manifest.json"] = ("global", NEW)
+        custom = ".codex/skills/codex_swarm/SKILL.md"
+        sync.atomic(self.home / custom, LOCAL)
+        saved = sync.publish(sync.plan(desired, previous), self.backups)
+        for key in previous:
+            if key != custom:
+                self.assertFalse((self.home / key).parent.exists())
+        self.assertEqual(sync.data(self.home / custom), LOCAL)
+        sync.publish(sync.restore(saved.name), self.backups)
+        self.assertEqual(sync.data(self.home / "p/.agents/skills/teamwork/SKILL.md"), OLD)
+
     def test_archive_is_stable_and_unsafe_entries_are_refused(self):
         self.assertEqual(sync.pack({"b": NEW, "a": OLD}), sync.pack({"a": OLD, "b": NEW}))
         for key in ("../other", "/etc/outside"):
@@ -253,7 +274,7 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(sync.project_entries(project, clean), entries)
         self.assertFalse((bundle / "benchmarks").exists())
         self.assertFalse((bundle / "docs/antigravity-orchestration.md").exists())
-        self.assertIn("boost", {Path(p).name for p in json.loads(entries[sync.RECEIPT][0])["components"]})
+        self.assertIn("throughline-boost", {Path(p).name for p in json.loads(entries[sync.RECEIPT][0])["components"]})
         sync.atomic(project / sync.BASELINES / "files/project.md", OLD)
         sync.project_entries(project, clean, static=True, notices=notices)
         self.assertFalse(notices)

@@ -3,7 +3,7 @@ name: throughline-research
 description: Continue an established Throughline research question, design matched experiments, examine proofs or assess manuscript claims against project evidence. For finding a new research direction use Throughline discovery.
 license: MIT
 metadata:
-  version: "1.10.0"
+  version: "1.11.0"
 ---
 
 # Throughline Research
@@ -20,4 +20,4 @@ Identify the claim or decision that controls the next step. Check the current so
 - For proofs, preserve the statement and assumptions. Test the critical implication and report any remaining gap or counterexample.
 - For manuscript claims, trace the exact passage to the evidence and flag any stronger interpretation the evidence cannot support.
 
-For authorized collaboration use [Boost](../boost/SKILL.md) to challenge one claim, [Swarm](../swarm/SKILL.md) to reconcile independent analyses or [Teamwork](../teamwork/SKILL.md) for dependent research milestones. Return the supported conclusion, evidence locations, reproducible checks, limits and the next decision affected by the result.
+For authorized collaboration use [Boost](../throughline-boost/SKILL.md) to challenge one claim, [Swarm](../throughline-swarm/SKILL.md) to reconcile independent analyses or [Teamwork](../throughline-teamwork/SKILL.md) for dependent research milestones. Return the supported conclusion, evidence locations, reproducible checks, limits and the next decision affected by the result.

@@ -1,18 +1,26 @@
 ---
-name: teamwork
+name: throughline-teamwork
 description: Coordinate scientific discovery and dependent research milestones through real agent sessions, critical review and final acceptance. Use for explicit Teamwork requests, discovery runs and sustained multi-stage investigations.
 license: MIT
 metadata:
-  version: "1.10.0"
+  version: "1.11.0"
 ---
 
-# Teamwork
+# Throughline Teamwork
 
 Own the research decision until the approved scope is delivered or a concrete boundary is reached. Keep the user out of routine scheduling, retries and handoffs. Give progress updates when evidence changes the decision or what can proceed.
 
 Plan around the question whose answer matters most. Use each milestone to sharpen the claimed advance, repair a weak derivation or test a competing explanation. Change dependent work when the evidence changes. Preserve enough detail to reproduce the decisive step.
 
 Answer inline by default. Create a PDF, HTML page, slide deck, visualization or other extra deliverable only when the user explicitly requests it for this task. A previous request, an input document or a request for polish does not carry that permission forward. Keep necessary research code, data and records.
+
+## Scale by independent work
+
+Before choosing people, identify the questions that could change the decision. Give each branch a distinct source, prediction, proof obligation or control. Merge duplicates. Keep a prerequisite or a shared writer serial. Start all useful independent work the host can actually support, then refill available places as evidence arrives.
+
+For a large or very large team, inspect the proposed split for overlooked rivals, datasets, assumptions and independent checks. Turn real gaps into `specification.tracks` or parallel milestones. A larger team can investigate more evidence at once. An unresolved shared input still needs one owner first. Keep each challenge independent of the candidate author. Use the board to add new lines of work only when a finding warrants them.
+
+Leave `maxParallel` unset for adaptive scheduling. Honor explicit ceilings and host or provider limits. If the host reports a total worker allowance, supply `specification.hostSlots` when planning. Refresh it with `resume` as availability changes. Report planned roles, actual bindings and queued work separately. A planned role alone is never a running agent.
 
 ## Discover a research direction
 

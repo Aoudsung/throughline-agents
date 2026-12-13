@@ -1,0 +1,4 @@
+interface:
+  display_name: "Throughline Swarm"
+  short_description: "Reconcile independent research findings"
+  default_prompt: "Use $throughline-swarm to investigate the prior work and observed anomalies independently, then reconcile the evidence."

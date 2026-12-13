@@ -35,9 +35,11 @@ check_public_file = runpy.run_path(str(ROOT / BRIDGE / "scripts/distribution_gua
 RUNTIME = Path(".research-orchestrator/runtime/agent-bridge")
 SKILLS = Path(".agents/skills")
 MAIN = "codex-research-orchestrator"
-MODES = ("boost", "swarm", "teamwork")
+SHORT_MODES = ("boost", "swarm", "teamwork")
+MODES = tuple("throughline-" + mode for mode in SHORT_MODES)
 THROUGHLINE = ("throughline", "throughline-research")
-LEGACY_THROUGHLINE = ("throughline-general", "throughline-engineering", "throughline-writing")
+LEGACY_THROUGHLINE = ("throughline-general", "throughline-engineering", "throughline-writing",
+                       *SHORT_MODES, *("codex_" + mode for mode in SHORT_MODES))
 SUITE = (MAIN, *MODES, *THROUGHLINE)
 RECEIPT = Path(".research-orchestrator/install.json")
 RELEASE = "release-manifest.json"
@@ -283,7 +285,14 @@ def stage_portable(stage, portable, bundle):
             rel = Path(directory) / name
             (source / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(portable / rel, source / rel)
+    if not all((source / "skills" / name / "SKILL.md").is_file() for name in MODES):
+        raise ValueError("请使用已更名为 throughline-boost、throughline-swarm、throughline-teamwork 的独立技能库。")
     run(source, "tools/package.py", "--sync-common", "--bridge-root", bundle / BRIDGE)
+    for name in MODES:
+        for rel in ("domain/worker-capacity.mjs", "domain/collaboration-playbook.mjs"):
+            module = Path(rel)
+            fail(data(source / "skills" / name / "scripts" / module.name) != data(bundle / BRIDGE / "src" / module),
+                 f"独立技能的调度代码与 Bridge 不一致 {name}/{module.name}")
     return source
 
 
@@ -385,8 +394,7 @@ def build_targets(config, stage, notices, first=False):
         portable = stage_portable(stage, library, bundle)
         for name in [*release["files"], RELEASE]:
             add("全局 Bridge", home_bridge / name, data(bundle / BRIDGE / name))
-        for mode in MODES:
-            name = "codex_" + mode
+        for name in MODES:
             for rel in files(portable / "skills" / name):
                 payload = data(portable / "skills" / name / rel)
                 add("独立技能源", library / "skills" / name / rel, payload)
@@ -396,7 +404,7 @@ def build_targets(config, stage, notices, first=False):
                 library / "dist" / (name + ".skill"),
                 data(portable / "dist" / (name + ".skill")),
             )
-        for name in (*THROUGHLINE, *MODES):
+        for name in THROUGHLINE:
             target = HOME / ".codex/skills" / name
             # Keep existing shared mounts. Do not adopt a separately managed skill.
             if target.is_symlink() and target.resolve() == (ROOT / "skills" / name).resolve():
@@ -440,7 +448,6 @@ def code_root(key):
             *THROUGHLINE,
             *LEGACY_THROUGHLINE,
             *MODES,
-            *("codex_" + m for m in MODES),
         ):
             return root
     return None
@@ -550,6 +557,20 @@ def publish(changes, backup_root):
         if incomplete:
             raise ValueError(f"部分文件无法自动还原，请检查 {location} 和 {incomplete}") from cause
         raise
+    # Some host tools discover even empty directories. Remove only empty
+    # parents of files that were actually retired, never an unrelated tree.
+    for key, (_, new) in changes.items():
+        if new is not None:
+            continue
+        root = code_root(key)
+        if root and root.name in LEGACY_THROUGHLINE:
+            for parent in Path(key).parents:
+                try:
+                    safe(HOME / parent).rmdir()
+                except (OSError, ValueError):
+                    break
+                if parent == root:
+                    break
     return location
 
 

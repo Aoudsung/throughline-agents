@@ -75,11 +75,13 @@ A question is enough to begin. Ask for a specific mode when you want to shape th
 
 | Aim | Example request in Codex |
 |---|---|
-| **Boost** · Strengthen one idea | `$boost Find the strongest counterexample to this proposal. Revise the mechanism and retest it on the same case.` |
-| **Swarm** · Reconcile independent checks | `$swarm Check training exposure, leakage and metric definitions independently. Resolve disagreements from the original records.` |
-| **Teamwork** · Let one result guide the next step | `$teamwork Verify the baseline, then design a matched control. If the mechanism fails, develop a rival explanation for the same question.` |
+| **Boost** · Strengthen one idea | `$throughline-boost Find the strongest counterexample to this proposal. Revise the mechanism and retest it on the same case.` |
+| **Swarm** · Reconcile independent checks | `$throughline-swarm Check training exposure, leakage and metric definitions independently. Resolve disagreements from the original records.` |
+| **Teamwork** · Let one result guide the next step | `$throughline-teamwork Verify the baseline, then design a matched control. If the mechanism fails, develop a rival explanation for the same question.` |
 
 [Collaboration examples](docs/collaboration-modes.md) · [Revising a decision](docs/research-decisions.md) · [Memory commands](docs/memory-tool.md)
+
+**Teamwork scales with the evidence.** Ask `$throughline-teamwork` to use a large team for a broad investigation. Independent questions run together as host resources permit. Shared inputs and causal dependencies stay ordered. [How capacity and verification work](docs/throughline.md#adaptive-teams)
 
 ## Update an existing project
 

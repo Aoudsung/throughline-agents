@@ -1485,10 +1485,9 @@ export class SqliteStore {
     return this.getRoute(route.task_id, route.to_agent);
   }
 
-  listRoutes({ enabledOnly = false } = {}) {
-    const sql = enabledOnly
-      ? `SELECT * FROM wakeup_routes WHERE enabled = 1`
-      : `SELECT * FROM wakeup_routes`;
+  listRoutes({ enabledOnly = false, inFlightOnly = false } = {}) {
+    const filters = [enabledOnly && "enabled = 1", inFlightOnly && "in_flight = 1"].filter(Boolean);
+    const sql = "SELECT * FROM wakeup_routes" + (filters.length ? " WHERE " + filters.join(" AND ") : "");
     return this.db
       .prepare(sql)
       .all()

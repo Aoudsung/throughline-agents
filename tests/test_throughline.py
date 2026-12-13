@@ -47,8 +47,8 @@ class ThroughlineTests(unittest.TestCase):
     def test_new_and_legacy_entries_survive_copy_without_repository(self):
         installed = self.cli("install", "--skill-only")
         self.assertEqual(set(installed["throughline_skills"]), set(NEW))
-        self.assertEqual(set(installed["collaboration_skills"]), {"boost", "swarm", "teamwork"})
-        for name in (*NEW, LEGACY, "boost", "swarm", "teamwork"):
+        self.assertEqual(set(installed["collaboration_skills"]), {"throughline-boost", "throughline-swarm", "throughline-teamwork"})
+        for name in (*NEW, LEGACY, "throughline-boost", "throughline-swarm", "throughline-teamwork"):
             skill = self.project / SKILLS / name
             self.assertIn("name: " + name, (skill / "SKILL.md").read_text())
             self.assertTrue((skill / "LICENSE").is_file())
@@ -89,7 +89,8 @@ class ThroughlineTests(unittest.TestCase):
         self.assertEqual(preview["changed"], [])
         self.assertEqual((preview["route"], preview["mode"]), ("discovery", "teamwork"))
         self.assertEqual(preview["plan"]["collaboration"]["objective"], question)
-        self.assertEqual(len(preview["plan"]["steps"]), 9)
+        self.assertEqual(preview["plan"]["collaboration"]["requestedStrategy"]["maxParallel"], "auto")
+        self.assertEqual(preview["plan"]["steps"][-1]["stepId"], "lead-check")
         self.assertTrue(all(not step["writeRoots"] for step in preview["plan"]["steps"]))
         self.cli("install")
         entry = self.project / SKILLS / "throughline/scripts/throughline.py"

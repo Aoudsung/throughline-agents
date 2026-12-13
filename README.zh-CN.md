@@ -74,11 +74,13 @@ python3 setup.py workbench --project ../my-project --open
 
 | 想解决的问题 | 可以直接发给 Codex |
 |---|---|
-| **Boost** 挑战一个有潜力的想法 | `$boost 找出这份方案最有力的反例，改进解释，再用同一个反例复测。` |
-| **Swarm** 独立检查几种可能性 | `$swarm 分头核对训练量、数据泄漏和指标定义，用原始记录解决分歧。` |
-| **Teamwork** 让前一步的结果决定后一步 | `$teamwork 先核实基线，再设计对照。如果结果不支持原机制，沿着同一个问题发展替代方案。` |
+| **Boost** 挑战一个有潜力的想法 | `$throughline-boost 找出这份方案最有力的反例，改进解释，再用同一个反例复测。` |
+| **Swarm** 独立检查几种可能性 | `$throughline-swarm 分头核对训练量、数据泄漏和指标定义，用原始记录解决分歧。` |
+| **Teamwork** 让前一步的结果决定后一步 | `$throughline-teamwork 先核实基线，再设计对照。如果结果不支持原机制，沿着同一个问题发展替代方案。` |
 
 [协作实例](docs/collaboration-modes.md) · [如何依据新证据调整方案](docs/research-decisions.md) · [记录和恢复研究进度](docs/memory-tool.md)
+
+**团队规模随研究问题和资源调整。** 直接说 `$throughline-teamwork 使用超大规模多智能体协作，分别检查数据泄漏、理论边界、消融设计和统计功效。` 能独立改变结论的工作并行推进，共用的实验只跑一份。主控随时补位，保留真正的依赖。[查看分工示例](docs/collaboration-modes.md#一个大团队怎样展开)
 
 ## 更新已有项目
 

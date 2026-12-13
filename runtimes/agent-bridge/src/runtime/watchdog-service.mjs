@@ -1,3 +1,4 @@
+import { workerCapacity } from "../domain/worker-capacity.mjs";
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
@@ -444,7 +445,7 @@ export class WatchdogService {
     const slots = this.slotScheduler
       ? this.slotScheduler.status()
       : {
-          maxWorkers: Number(process.env.BRIDGE_MAX_WORKERS || 3),
+          maxWorkers: workerCapacity().maxWorkers,
           humanReservedSlots: 1,
           normalInUse: 0,
           humanPriorityInUse: 0,

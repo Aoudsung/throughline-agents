@@ -36,9 +36,10 @@ RUNTIME_NAMES = {"@aoudsung/throughline-bridge", "@aoudsung/research-agent-bridg
 LEGACY_DOMAINS = ("general", "research", "engineering", "writing")
 DOMAIN_PATH = Path(".throughline/domain.json")
 ENTRY_SKILLS = ("throughline", "throughline-research")
-LEGACY_ENTRY_SKILLS = ("throughline-general", "throughline-engineering", "throughline-writing")
+LEGACY_ENTRY_SKILLS = ("throughline-general", "throughline-engineering", "throughline-writing",
+                       "boost", "swarm", "teamwork", "codex_boost", "codex_swarm", "codex_teamwork")
 SKILL_PATH = Path(".agents/skills") / NAME
-COLLABORATION_SKILLS = ("boost", "swarm", "teamwork")
+COLLABORATION_SKILLS = ("throughline-boost", "throughline-swarm", "throughline-teamwork")
 SKILL_SNAPSHOT_PATH = Path("assets/collaboration-skills")
 RUNTIME_PATH = Path(".research-orchestrator/runtime/agent-bridge")
 RECEIPT_PATH = Path(".research-orchestrator/install.json")
@@ -2073,6 +2074,8 @@ def emit_output(command_name, output, structured):
     if command_name == "discover":
         print("Research discovery preview")
         print(output["planningBrief"]["objective"])
+        if schedule := output.get("scheduling"):
+            print(f"Planned roles including Lead {schedule['plannedMembers']} · independent work now {schedule['demand']} · available slots now {schedule['available']}")
         steps = output.get("plan", {}).get("steps", [])
         for step in steps:
             print("- " + step["description"])

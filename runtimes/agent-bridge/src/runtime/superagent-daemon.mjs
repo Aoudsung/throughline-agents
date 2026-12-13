@@ -173,6 +173,7 @@ export async function runSuperagentDaemonLoop(dbPath = resolveBridgeDbPath()) {
   }
 
   const bootIso = new Date().toISOString();
+  const version = JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
   const writeState = (extra = {}) => {
     try {
       fs.mkdirSync(path.dirname(statePath), { recursive: true });
@@ -181,7 +182,7 @@ export async function runSuperagentDaemonLoop(dbPath = resolveBridgeDbPath()) {
         JSON.stringify(
           {
             pid: process.pid,
-            version: "1.5.0",
+            version,
             dbPath: resolvedDbPath,
             codeMtimeMs: bootMtimeMs,
             startedAt: bootIso,
@@ -308,6 +309,9 @@ export async function runSuperagentDaemonLoop(dbPath = resolveBridgeDbPath()) {
         includeDispatched: true,
         bypassCircuitBreaker: userInitiated,
       });
+      if (["worker_slots_full", "target_session_busy"].includes(outcome.reason)) {
+        throw new Later(250, outcome.reason);
+      }
       if (outcome.claimed && !outcome.delivered && outcome.driver !== "manual") {
         throw new Error(outcome.error || "Wakeup delivery not accepted by host");
       }
@@ -350,11 +354,12 @@ export async function runSuperagentDaemonLoop(dbPath = resolveBridgeDbPath()) {
     }
     for (const route of repos.listTaskRoutes(taskId)) {
       if (!route.enabled || route.driver === "manual") continue;
-      await executeTaskWakeupDriver(engine, taskId, {
-        toAgent: route.to_agent,
-        workerPid: process.pid,
-        includeDispatched: true,
-      });
+      if (engine.getControlState().paused) throw new Later(2000, "bridge_paused");
+      await slotScheduler.runWithSlot(`${taskId}:${route.to_agent}`, {
+        userInitiated: effect.priority === "human_priority",
+      }, () => executeTaskWakeupDriver(engine, taskId, {
+        toAgent: route.to_agent, workerPid: process.pid, includeDispatched: true,
+      }));
     }
     return { ok: true };
   });
@@ -369,6 +374,7 @@ export async function runSuperagentDaemonLoop(dbPath = resolveBridgeDbPath()) {
     setImmediate(async () => {
       try {
         await pump.stop();
+        await effectsQueue.idle();
       } catch {}
       try {
         fsWatcher?.close();
@@ -404,7 +410,7 @@ export async function runSuperagentDaemonLoop(dbPath = resolveBridgeDbPath()) {
             return;
           }
           const latestMtime = getMaxSourceMtimeMs();
-          if (latestMtime > bootMtimeMs + 1) {
+          if (latestMtime > bootMtimeMs + 1 && !effectsQueue.inFlight.size) {
             try {
               const replacement = spawn(
                 process.execPath,
@@ -477,7 +483,13 @@ export async function runSuperagentDaemonLoop(dbPath = resolveBridgeDbPath()) {
       {
         name: "effects_drain",
         run: async () => {
-          await effectsQueue.drainDue({ limit: 25 });
+          if (cleaningUp) return;
+          const capacity = slotScheduler.maxWorkers;
+          const launched = effectsQueue.launchDue({
+            capacity, reserved: 1, limit: Math.max(100, capacity + 1),
+            onSettled: () => { if (!cleaningUp) pump.kick(); },
+          });
+          for (const request of launched) request.catch(error => effectsHealth.error(String(error)));
           daemonHealth.ready("active");
           writeState({
             routerMode: engine.getControlState().routerMode,

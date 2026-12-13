@@ -7,7 +7,7 @@ import {
 } from "../domain/collaboration-approval.mjs";
 import { collaborationNextAction } from "../domain/collaboration-next.mjs";
 import { collaborationSessionAttested, isCollaborationCommand, parseCollaborationIntent, prepareCollaboration } from "../domain/collaboration-playbook.mjs";
-import { changeWorkRun, isWorkRunLead, recordWorkBoardEntry, startWorkRun, submitWorkRunReceipt, validateCollaborationMemberScope, workRunOverview } from "../domain/work-run.mjs";
+import { changeWorkRun, rebalanceWorkRun, isWorkRunLead, recordWorkBoardEntry, startWorkRun, submitWorkRunReceipt, validateCollaborationMemberScope, workRunOverview } from "../domain/work-run.mjs";
 import { collaborationWakeupDisabled, coordinator, coordinatorBinding, notifyWorkBoardPost, workRunStepWakeup } from "../domain/member-transport.mjs";
 import { ALLOWED_WAKEUP_DRIVERS_BY_AGENT } from "../domain/model.mjs";
 import { resolveCodexIpcSocketPath } from "./codex-host-driver.mjs";
@@ -448,6 +448,7 @@ function collaborationProgress(engine, task, run) {
   const delivered = run.steps.filter(step => step.receipt).length;
   return { state: run.status, runId: run.runId, runVersion: run.version, nextAction, lastActivity: lastActivity || null,
     progress: { delivered, total: run.steps.length, queued: run.queuedSteps?.length ?? 0 },
+    ...(run.scheduling && { scheduling: run.scheduling }),
     ...(run.acceptance && { disposition: run.acceptance.disposition, openQuestions: run.acceptance.openQuestions }) };
 }
 
@@ -536,7 +537,10 @@ export function createCollaborationHandler(bridgeDb, actor, { worker = false, op
       if (!run) requireOriginLead(root, actor, savedIntake);
       if (action === "resume" || action === "status") {
         const instructions = userInstructions(engine, root);
-        if (run) return { ok: true, state: run.status, run, instructions, nextAction: nextRunAction(engine, run) };
+        if (run) {
+          const current = action === "resume" ? rebalanceWorkRun(engine, root, actor, specification?.hostSlots) ?? run : run;
+          return { ok: true, state: current.status, run: current, instructions, nextAction: nextRunAction(engine, current) };
+        }
         const intake = savedIntake ?? { ...parseCollaborationIntent(root.prompt), permissions: root.permissions };
         return { ok: true, intake, instructions, ...prepareSavedCollaboration(engine, root, intake) };
       }
@@ -593,7 +597,8 @@ export function createCollaborationHandler(bridgeDb, actor, { worker = false, op
         throw new Error(`Collaboration is ${planned.state}. ${reason}`);
       }
       const workPlan = bindWorkPlan(engine, root, actor, chosen, planned.plan, bindings);
-      const result = startWorkRun(engine, { ...actor, taskId: root.id, eventId, workPlan, workMode: planned.plan.workMode, allowPendingBindings: true });
+      const result = startWorkRun(engine, { ...actor, taskId: root.id, eventId, workPlan,
+        hostSlots: planned.scheduling?.hostSlots, workMode: planned.plan.workMode, allowPendingBindings: true });
       record(engine, root, event.kind, event.key, payload, result);
       const active = workRunOverview(engine, engine.repos.getTask(root.id), actor);
       return { ok: true, result, state: active.status, run: active, nextAction: nextRunAction(engine, active) };

@@ -918,7 +918,7 @@ function runtimeTelemetryMarkup(snapshot) {
   const slots = snapshot.slots || {};
   const hasSlotStats = slots.maxWorkers !== null && slots.maxWorkers !== undefined && slots.inFlightRoutes !== null && slots.inFlightRoutes !== undefined;
   const maxWorkers = hasSlotStats ? Math.max(1, Number(slots.maxWorkers)) : null;
-  const inFlight = hasSlotStats ? Math.max(0, Math.min(maxWorkers, Number(slots.inFlightRoutes))) : null;
+  const inFlight = hasSlotStats ? Math.max(0, Number(slots.inFlightRoutes)) : null;
   const reserved = slots.humanReservedSlots != null ? Math.max(0, Number(slots.humanReservedSlots)) : 0;
   const queueDepth = snapshot.effects?.queueDepth;
   const visibleSlots = hasSlotStats ? Math.min(maxWorkers, 12) : 0;
@@ -927,13 +927,13 @@ function runtimeTelemetryMarkup(snapshot) {
       + (maxWorkers > 12 ? `<span class="slot-overflow">+${maxWorkers - 12}</span>` : '')
       + (reserved > 0 ? `<span class="slot-divider" aria-hidden="true"></span>` + Array.from({ length: Math.min(reserved, 3) }, () => `<span class="slot-cell reserved" title="${say("Reserved human-priority slot","为手动操作预留的名额")}" aria-hidden="true"></span>`).join('') : '')
     : '';
-  const slotReadout = hasSlotStats ? `${count(inFlight)}/${count(maxWorkers)}${reserved ? ` +${count(reserved)} human` : ''}` : '—';
+  const slotReadout = hasSlotStats ? `${count(inFlight)}/${count(maxWorkers)}${reserved ? ` +${count(reserved)} ${say("human","人工")}` : ''}` : '—';
   const componentChips = components.length
     ? components.map(comp => `<span class="component-status ${tone(comp.status)}" title="${esc(comp.detail || label(comp.status))}"><span class="component-dot" aria-hidden="true"></span>${esc(label(comp.component))}</span>`).join('')
     : `<span class="component-status ${tone(healthOverall)}"><span class="component-dot" aria-hidden="true"></span>Health: ${esc(label(healthOverall))}</span>`;
   return `<div class="telemetry-bar" aria-label="${say("Runtime health and worker slot load","服务状态与可用名额")}">
     <div class="telemetry-group"><span class="telemetry-label">${say("Runtime","运行状态")}</span><div class="component-list">${componentChips}</div></div>
-    <div class="telemetry-group"><span class="telemetry-label">${say("Worker slots","执行名额")}</span><div class="slot-meter" aria-label="${hasSlotStats ? `${count(inFlight)} of ${count(maxWorkers)} active, plus ${count(reserved)} human reserved` : say("Worker slot load unavailable","暂时读不到执行名额")}">${slotBlocks}<span class="slot-readout tabular">${slotReadout}</span></div></div>
+    <div class="telemetry-group"><span class="telemetry-label">${say("Worker slots","执行名额")}</span><div class="slot-meter" aria-label="${hasSlotStats ? `${count(inFlight)} of ${count(maxWorkers)} active, plus ${count(reserved)} ${say("human","人工")} reserved` : say("Worker slot load unavailable","暂时读不到执行名额")}">${slotBlocks}<span class="slot-readout tabular">${slotReadout}</span></div></div>
     <div class="telemetry-group"><span class="telemetry-label">${say("Effects queue","等待处理")}</span><strong class="telemetry-value tabular">${count(queueDepth)}</strong></div>
   </div>`;
 }
@@ -1766,6 +1766,7 @@ const makeCollaborationActions = () => ({
   continue_workers: say("Assigned members deliver evidence","成员正在准备证据"),
   lead_check: say("Lead checks current delivery","负责人将复核交付结果"),
   wait_for_unpause: say("Wait for the bridge to resume","等待协作服务恢复"),
+  wait_for_capacity: say("Waiting for host capacity","等待宿主释放执行名额"),
   accept_or_revise: say("Lead reviews evidence and accepts or revises","负责人将检查证据，决定验收或返修"),
   inspect_dependencies: say("Lead checks work dependencies","负责人将核对前置工作"),
   resolve_blocker: say("Lead resolves the reported blocker","负责人将处理遇到的阻碍"),
@@ -1817,7 +1818,8 @@ function collaborationMarkup(detail) {
       ${strategy.teamSize === 'large' ? `<dt>${say("Team size","团队规模")}</dt><dd>${say("Large team requested","大团队")}</dd>` : ''}
       ${strategy.boostScope === 'substantive_tracks' ? `<dt>${say("Nested Boost","独立复核")}</dt><dd>${say("Each substantive assignment","每项主要工作")}</dd>` : ''}
       ${record.boostPairCount ? `<dt>${say("Candidate/challenger pairs","起草与独立复核组数")}</dt><dd class="tabular">${esc(record.boostPairCount)}</dd>` : ''}
-      ${strategy.maxParallel ? `<dt>${say("Wave capacity","可同时进行的任务")}</dt><dd class="tabular">${esc(strategy.maxParallel)} concurrent assignments · ${esc(record.queuedCount)} queued</dd>` : ''}
+      ${strategy.maxParallel ? `<dt>${say("Parallel work","并行安排")}</dt><dd class="tabular">${strategy.maxParallel === 'auto' ? say('Adaptive','按资源调整') : say('Ceiling','上限')+' '+esc(strategy.maxParallel)} · ${esc(record.queuedCount)} ${say('queued','项排队')}</dd>` : ''}
+      ${record.scheduling ? `<dt>${say("Eligible workers","可独立推进的成员")}</dt><dd class="tabular">${esc(record.scheduling.demand)} · ${say('Current capacity','当前容量')} ${esc(record.scheduling.limit)}</dd>` : ''}
       ${scopes(say("Approved read roots","已允许读取"), record.scope?.readRoots)}${scopes(say("Approved write roots","已允许修改"), record.scope?.writeRoots)}
     </dl>
     ${record.approval ? `<details class="record-disclosure"><summary>${say("Approved conditions","已确认的条件")}</summary>${record.approval.successCriteria.map(value => `<p>${esc(value)}</p>`).join('')}</details>` : ''}
@@ -2381,7 +2383,7 @@ function openDialog(markup) {
 function showAccess() {
   openDialog(`${dialogHeader(say("Local access","本地连接"),say("Connect to this workspace","连接工作台"),say('Use the token from the address printed by the local server. It stays in this tab.', '粘贴本地服务启动时给出的访问密钥。密钥只保存在当前标签页。'))}<form id="access-form"><div class="dialog-body"><div class="form-field"><label for="access-token">${say("Access token","访问密钥")}</label><input type="password" id="access-token" name="token" autocomplete="off" required placeholder="${say("Paste the token printed by the server","粘贴本地服务提供的密钥")}"><small>${say("The token is sent only to this workbench’s same-origin API.","密钥只会发送给这个本地工作台。")}</small></div><div class="dialog-message" role="status"></div></div><footer class="dialog-footer"><button type="button" class="button quiet" data-close="action-dialog">${say("Cancel","取消")}</button><button class="button primary" type="submit">${say("Connect workspace","连接项目")}</button></footer></form>`);
 }
-const nativeCollaborationPrefix = /^\s*(?:\[\/(boost|swarm|teamwork|discover)\]\\?\(slashCommand;\1\\?\)|[/$](boost|swarm|teamwork)|\/(discover)|\$(throughline))(?=\s|$|[:：])/i;
+const nativeCollaborationPrefix = /^\s*(?:\[\/((?:codex_|throughline-)?(?:boost|swarm|teamwork)|discover)\]\\?\(slashCommand;\1\\?\)|[/$]((?:codex_|throughline-)?(?:boost|swarm|teamwork))|\/(discover)|\$(throughline))(?=\s|$|[:：])/i;
 
 function discoveryRequest(data) {
   const field = data.field?.trim(), bottleneck = data.bottleneck?.trim();
@@ -2521,9 +2523,9 @@ function reviewAttention(index) {
 const makeWorkflows = () => ([
   ['', 'person',say('One person','单人处理'),say('One person works on the request. Select a model below to enable Start.', '适合一件明确的事。要在这里启动任务，请在下方指定模型。')],
   ['auto','compass',say('Help me choose','帮我选择'),say('The project lead decides how to divide the work.', '由项目负责人根据目标安排合适的分工。')],
-  ['boost','review','Boost',say('Get a draft, a second opinion and a revised result.', '一个人先完成，另一人独立检查，发现问题再修正。')],
-  ['swarm','map','Swarm',say('Split independent questions and bring the answers together.', '把能独立回答的问题分头调查，再汇总成一个结果。')],
-  ['teamwork','tasks','Teamwork',say('Work through several stages, checking the result at each stage.', '分阶段推进，每一步核对结果，再交给下一位成员。')]
+  ['boost','review','Throughline Boost',say('Get a draft, a second opinion and a revised result.', '一个人先完成，另一人独立检查，发现问题再修正。')],
+  ['swarm','map','Throughline Swarm',say('Split independent questions and bring the answers together.', '把能独立回答的问题分头调查，再汇总成一个结果。')],
+  ['teamwork','tasks','Throughline Teamwork',say('Work through several stages, checking the result at each stage.', '分阶段推进，每一步核对结果，再交给下一位成员。')]
 ]);
 let workflows = makeWorkflows();
 function collaborationFields() {
@@ -2536,7 +2538,7 @@ function collaborationFields() {
 }
 function updateCollaborationForm(form) {
   const prefix = form.elements.prompt.value.match(nativeCollaborationPrefix);
-  const command = prefix?.slice(1).find(Boolean)?.toLowerCase();
+  const command = prefix?.slice(1).find(Boolean)?.toLowerCase().replace(/^(?:codex_|throughline-)/, "");
   const mode = ['discover','throughline'].includes(command) ? 'teamwork' : command || form.elements.collaborationMode.value;
   if (prefix) form.elements.collaborationMode.value = mode;
   const manual = $('[data-manual-task-fields]', form);

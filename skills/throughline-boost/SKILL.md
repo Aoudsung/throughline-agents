@@ -1,12 +1,12 @@
 ---
-name: boost
+name: throughline-boost
 description: Challenge one research proposal, result, proof or experimental implementation with a credible alternative and an independent check. Use for explicit Boost requests or a consequential weakness in a specific scientific claim.
 license: MIT
 metadata:
-  version: "1.10.0"
+  version: "1.11.0"
 ---
 
-# Boost
+# Throughline Boost
 
 Improve the research claim through a serious attempt to overturn it. When the mechanism fails, preserve the question and develop a replacement that makes a different prediction. Return the strongest revision, the decisive check and remaining uncertainty. For an open search for a new proposal use [Throughline discovery](../throughline/SKILL.md).
 

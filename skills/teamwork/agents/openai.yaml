@@ -1,4 +1,0 @@
-interface:
-  display_name: "Teamwork"
-  short_description: "Coordinate research discovery and milestone review"
-  default_prompt: "Use $teamwork to coordinate this investigation through independent checks and a final research decision."

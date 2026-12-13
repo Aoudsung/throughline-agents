@@ -1,12 +1,12 @@
 ---
-name: swarm
+name: throughline-swarm
 description: Combine independent research investigations into one evidence-backed judgment. Use for explicit Swarm requests or parallel questions about prior work, anomalies, mechanisms and competing explanations.
 license: MIT
 metadata:
-  version: "1.10.0"
+  version: "1.11.0"
 ---
 
-# Swarm
+# Throughline Swarm
 
 Name the scientific decision that the combined evidence should inform. Split only where two owners can produce independently checkable findings now. A single unresolved prerequisite goes to one owner first. If an explicit Swarm has no honest split, explain the dependency and advance the prerequisite within scope.
 
@@ -32,4 +32,4 @@ Start ready work up to the actual concurrency limit. Use `mode: "boost"` on a tr
 
 The integrator reads the current author receipts as well as the reviews. Reconcile incompatible assumptions, bring the findings together and run the cross-track check. Test competing predictions with the cheapest authorized observation available now. If one explanation fails, ask what mechanism could account for both tracks' evidence and how to test it. Deliver the strongest supported conclusion and the next useful move.
 
-Use [the shared handoff protocol](../codex-research-orchestrator/references/work-modes.md) for the session-bound Bridge. Plan `mode: "swarm"` with independent `tracks`, an explicit `integration` when its output needs a custom contract, `maxParallel` and `requireChecks: true`. Workers read `brief`; the Lead handles `resume`. Use `bridge_inbox` board actions on compact MCP and `bridge_work_board` on the full profile. A message conveys context. A versioned receipt advances work.
+Use [the shared handoff protocol](../codex-research-orchestrator/references/work-modes.md) for the session-bound Bridge. Plan `mode: "swarm"` with independent `tracks`, an explicit `integration` when its output needs a custom contract, `requireChecks: true` and automatic capacity unless the user sets a ceiling. Workers read `brief`; the Lead handles `resume`. Use `bridge_inbox` board actions on compact MCP and `bridge_work_board` on the full profile. A message conveys context. A versioned receipt advances work.

@@ -1,5 +1,6 @@
 import { normalizeComparisonProtocol } from "./comparison-evidence.mjs";
 import { WORKLOAD_TYPES } from "./workloads.mjs";
+import { waveCapacity } from "./worker-capacity.mjs";
 
 const modes = new Set(["auto", "boost", "swarm", "teamwork"]);
 const boostRoutes = new Set(["coding", "investigation", "improvement"]);
@@ -18,8 +19,8 @@ const domainRoutes = new Map([
   ["writing", "writing"], ["research", "research"],
 ]);
 const namePattern = /^[a-z][a-z0-9-]{0,47}$/;
-const namedMode = /^\s*(?:please\s+)?(?:use|start|run|launch|采用|启用|使用|启动)\s*(?:codex_)?(boost|swarm|teamwork)(?=\s|$|[,，、:：;；。.!])/i;
-const commandPrefix = /^\s*(?:\[\/((?:codex_)?(?:boost|swarm|teamwork))\]\\?\(slashCommand;\1\\?\)|[/$]((?:codex_)?(?:boost|swarm|teamwork)))(?=\s|$|[:：])\s*[:：]?\s*/i;
+const namedMode = /^\s*(?:please\s+)?(?:use|start|run|launch|采用|启用|使用|启动)\s*[/$]?(?:codex_|throughline-)?(boost|swarm|teamwork)(?=\s|$|[,，、:：;；。.!])/i;
+const commandPrefix = /^\s*(?:\[\/((?:codex_|throughline-)?(?:boost|swarm|teamwork))\]\\?\(slashCommand;\1\\?\)|[/$]((?:codex_|throughline-)?(?:boost|swarm|teamwork)))(?=\s|$|[:：])\s*[:：]?\s*/i;
 const discoveryPrefix = /^\s*(?:\/discover|\$throughline|\[\/discover\]\\?\(slashCommand;discover\\?\))(?=\s|$|[:：])\s*[:：]?\s*/i;
 
 
@@ -27,19 +28,21 @@ const strategyClauseBoundary = /[。！？!?；;\n]|\.(?=\s|$)/u;
 const englishBoundary = String.raw`(?:^|[,，]\s*|\b(?:and|then|but)\s+)`;
 const englishRequest = String.raw`(?:(?:please|(?:i|we)\s+(?:want|need)\s+(?:you\s+)?to)\s+)?`;
 const englishNegative = String.raw`(?<negative>(?:(?:do|must|should)\s+not|don['’]t|never|no\s+need\s+to)\s+)?`;
-const teamScale = String.raw`(?:(?:a\s+)?(?:(?:very|particularly|extra)\s+)?large\s+team\b|(?:many|lots\s+of)\s+(?:agents?|workers?)\b)`;
+const teamScale = String.raw`(?:(?:a\s+)?(?:(?:very|particularly|extra)\s+)?(?:large(?:-scale)?|massive|huge)\s+(?:multi-agent\s+)?team\b|(?:many|lots\s+of)\s+(?:agents?|workers?)\b)`;
 const boostName = String.raw`["'“”‘’\x60]?(?:[/$])?boost\b["'“”‘’\x60]?`;
 const assignment = String.raw`(?:(?:substantive|individual|delegated|independent)\s+)*(?:sub[ -]?agents?|agents?|workers?|tracks?|workstreams?|assignments?|contributions?|milestones?)\b`;
 const everyAssignment = String.raw`(?:(?:for|on|across|to(?:\s+(?:drive|guide|check|improve))?)\s+)?(?:(?:each|every|all)\s+(?:(?:of\s+)?(?:the\s+))?${assignment}|per\s+${assignment})`;
 const zhNegative = "(?<negative>不需要|不打算|不想|不要|不必|禁止|不得|不能|不应|不允许|无需|别|避免|不)?";
-const zhTeam = "(?:(?:超大(?:型|规模)?|大规模|大型|很大的?|很庞大的?)(?:的)?(?:团队|队伍|代理|智能体)|(?:很多|大量)(?:的)?(?:子代理|代理|智能体|工人))";
-const zhEachAssignment = "(?:各个|每(?:个|条|位|项)|所有|全部)[^，,]{0,12}?(?:sub[ -]?agents?|agents?|workers?|轨道|子任务|任务|智能体|工人|成员|工作流|工作项)";
+const zhTeam = "(?:(?:超大(?:型|规模)?|巨大规模|大规模|大型|很大的?|很庞大的?)(?:的)?(?:多)?(?:团队|队伍|代理|智能体)|(?:很多|大量)(?:的)?(?:子代理|代理|智能体|工人))";
+const zhEachAssignment = "(?:各个|每(?:个|条|位|项)|所有|全部)[^，,]{0,12}?(?:sub[ -]?agents?|agents?|workers?|轨道|子任务|任务|智能体|工人|成员|工作流|工作项|委派)";
 
 const teamDirectives = [
+  new RegExp(String.raw`^(?:请)?${zhNegative}(?:以|要求|开启|启用|进行|开展|调度|动用)?\s*${zhTeam}`, "giu"),
+  new RegExp(String.raw`^${englishRequest}${englishNegative}${teamScale}(?=$|[,.:]|\s+(?:of agents|to|for))`, "giu"),
   new RegExp(String.raw`${englishBoundary}${englishRequest}${englishNegative}(?:(?:use|start|run|assemble|deploy|bring\s+in|create|form|want|need)\s+|(?:(?:use|run|start)\s+teamwork\s+)?with\s+)${teamScale}`, "giu"),
   new RegExp(String.raw`${englishBoundary}(?:(?:use|run|start)\s+teamwork\s+)?(?<negative>without\s+(?:using\s+)?|no\s+|avoid\s+(?:using\s+)?)${teamScale}`, "giu"),
   new RegExp(String.raw`${englishBoundary}${englishRequest}(?<small>(?:use|assemble|form|keep)\s+(?:a\s+)?(?:small|compact|lean)\s+team\b|keep\s+(?:the|your)\s+team\s+(?:small|compact|lean)\b)`, "giu"),
-  new RegExp(String.raw`${zhNegative}(?:(?:请|要|得|应|必须)\s*)?(?:使用|采用|组织|组建|启动|调动|投入|安排|召集|需要|想要|用)\s*(?:一个|一支)?\s*${zhTeam}`, "giu"),
+  new RegExp(String.raw`${zhNegative}(?:(?:请|要|得|应|必须)\s*)?(?:使用|采用|组织|组建|启动|调动|投入|安排|召集|需要|想要|启用|动用|要求|用)\s*(?:一个|一支)?\s*${zhTeam}`, "giu"),
   new RegExp(String.raw`(?<negative>无需|不要|不必|别|避免)\s*(?:一个|一支)?\s*${zhTeam}|(?:团队|队伍)(?:规模)?\s*(?<small>不要|不必|不宜|别)(?:过|太)?大|(?<compact>只(?:使用|用)|保持)\s*(?:一个|一支)?\s*(?:小型?|精简)(?:的)?(?:团队|队伍)`, "giu"),
 ];
 
@@ -65,7 +68,7 @@ function requestedDirective(clauses, patterns) {
 }
 
 function collaborationStrategy(objective) {
-  const clauses = objective.replace(/\bcodex_(boost|teamwork|swarm)\b/giu, "$1").replace(/\[\/boost\]\\?\(slashCommand;boost\\?\)/giu, "/boost")
+  const clauses = objective.replace(/\b(?:codex_|throughline-)(boost|teamwork|swarm)\b/giu, "$1").replace(/\[\/boost\]\\?\(slashCommand;boost\\?\)/giu, "/boost")
     .split(strategyClauseBoundary).map(clause => clause.trim()).filter(Boolean);
   const team = requestedDirective(clauses, teamDirectives);
   const boost = requestedDirective(clauses, boostDirectives);
@@ -106,7 +109,7 @@ function chooseExplicit(prompt) {
   const discovery = discoveryPrefix.exec(prompt);
   if (discovery) return { mode: "teamwork", route: "discovery", prefix: discovery[0] };
   const match = commandPrefix.exec(prompt);
-  const mode = (match?.[1] ?? match?.[2])?.toLowerCase().replace(/^codex_/, "");
+  const mode = (match?.[1] ?? match?.[2])?.toLowerCase().replace(/^(?:codex_|throughline-)/, "");
   return modes.has(mode) && mode !== "auto" ? { mode, prefix: match[0] } : null;
 }
 
@@ -288,7 +291,7 @@ function distinct(tracks, { independent = false, field = "tracks" } = {}) {
   }
   const ids = new Set(tracks.map(track => track.id));
   if (ids.size !== tracks.length) throw new Error(`Duplicate ${field} ID`);
-  if (independent && new Set(tracks.map(track => track.deliverable.toLowerCase().replace(/\s+/g, " "))).size !== tracks.length) {
+  if (independent && new Set(tracks.map(track => normalizedQuestion(track.deliverable))).size !== tracks.length) {
     throw new Error(`${field} must deliver distinct artifacts or findings`);
   }
   const order = [];
@@ -338,9 +341,58 @@ function builtInTrack(id, title, objective, deliverable, acceptance, writeRoots 
   return { id, title, objective, deliverable, acceptance, writeRoots, dependsOn: [] };
 }
 
+// Only promote evidence questions the request actually names. The Lead can
+// replace these hints with source-specific tracks after reading the project.
+function normalizedQuestion(text) {
+  return text.normalize("NFKC").toLowerCase().trim().replace(/[.?!。！？]+$/u, "").replace(/\s+/gu, " ");
+}
+
+const researchChecks = [
+  ["trajectory", /训练轨迹|训练日志|检查点选择|\b(?:training (?:logs?|traces?|trajectories)|checkpoint selection)\b/iu,
+    "Training history", "Reconstruct training exposure and checkpoint selection. Check whether run selection changes the comparison."],
+  ["budget", /同预算|等预算|预算匹配|\b(?:matched|equal|same)[ -](?:budget|compute)\b/iu,
+    "Budget parity", "Match information and compute across arms. Identify any resource difference that could explain the gain."],
+  ["identification", /因果|混杂|可识别性|\b(?:causal|confound\w*|identifiability)\b/iu,
+    "Causal identification", "Find two causal accounts with the same observations and the intervention that separates them."],
+  ["leakage", /数据泄漏|信息泄漏|时间泄漏|\bleakage\b/iu,
+    "Information leakage", "Trace when each input becomes available and check the split for leaked targets."],
+  ["ablation", /消融|\bablation\w*\b/iu,
+    "Component attribution", "Derive what should change when the proposed component is removed under the same budget."],
+  ["replication", /复现|复算|\b(?:replication|replicate|reproduce|reproduction|reproducibility)\b/iu,
+    "Independent reconstruction", "Reconstruct the key result from raw inputs and report the first divergent step."],
+  ["robustness", /鲁棒性|稳健性|分布偏移|泛化|\b(?:robustness|generalization|distribution shift|out.of.distribution)\b/iu,
+    "Transfer boundary", "Find a setting where the underlying assumption changes and predict a failure before checking it."],
+  ["uncertainty", /置信区间|统计功效|显著性|\b(?:confidence intervals?|statistical power|significance)\b/iu,
+    "Statistical uncertainty", "Check the independent sampling unit and quantify the uncertainty around the decisive contrast."],
+  ["complexity", /复杂度|计算成本|\b(?:complexity|compute cost)\b/iu,
+    "Resource cost", "Derive the binding cost from the actual operations and compare it with the strongest alternative."],
+  ["proof-gap", /定理|引理|理论推导|误差界|\b(?:theorem|lemma|proof|error bound)\b/iu,
+    "Critical implication", "Reconstruct the weakest implication under the stated hypotheses and seek a counterexample."],
+];
+
+function researchOpportunities(objective) {
+  const parts = objective.split(/[。！？!;；\n]|(?<=\.)\s+/u).map(x=>x.trim())
+    .filter(x => x && !/(?:不需要|不必|不要|禁止|无需|不做|\b(?:exclude|skip|without|do not|don't)\b)/iu.test(x));
+  const questions = new Map();
+  for (const line of objective.split("\n")) {
+    const q = /^\s*(?:[-*•]|\d+[.)、])\s*(.+[?？])\s*$/u.exec(line)?.[1];
+    if (q && normalizedQuestion(q)) questions.set(normalizedQuestion(q), q);
+  }
+  if (questions.size > 1) return Array.from(questions.values(), (question, i) =>
+    builtInTrack("question-" + (i+1), question, question,
+      "Independent answer and evidence for " + question,
+      "Identify a falsifier and a reproducible source or inference specific to this question."));
+  return researchChecks.filter(([,pattern]) => parts.some(part => pattern.test(part)))
+    .map(([id,,title,question]) => ({
+      ...builtInTrack(id, title, question, title + " findings with the exact source or derivation",
+        "State how the finding changes the original claim and what remains untested."),
+      workload: ["leakage", "replication"].includes(id) ? "log_evidence_extract" : "math_or_efficiency_audit",
+    }));
+}
+
 // The first wave needs access to approved live sources. An "independent"
 // executor step would instead restrict the worker to a sealed evidence packet.
-function discoveryStages() {
+function discoveryStages(intent, extra) {
   const sources = [
     builtInTrack("prior-art", "Find the frontier of the closest prior work",
       "Find the strongest related result, including equivalent methods under other names. Identify exactly what it solved, the assumptions it needs and any gap between achieved and optimal performance.",
@@ -357,7 +409,7 @@ function discoveryStages() {
       workload: "panoramic_design" },
   ];
   const shortlist = builtInTrack("shortlist", "Select the most consequential open questions",
-    "Combine the three reports. Merge equivalent mechanisms while retaining distinct questions. Rank by what answering each question changes in an explanation, theorem or decision. Prefer a consequential unknown over an easy incremental gain. Use disagreement to sharpen predictions.",
+    "Combine the independent readings. Merge equivalent mechanisms while retaining distinct questions. Rank by what answering each question changes in an explanation, theorem or decision. Prefer a consequential unknown over an easy incremental gain. Use disagreement to sharpen predictions.",
     "For each distinct candidate, give its question, its potential impact, closest result, proposed improvement and a discriminating observation or proof obligation.",
     "Trace the ideas to their basis. When the original idea has already been studied, test where it can still improve. Turn uncertain assumptions into explicit probes.");
   const challenges = [
@@ -375,11 +427,37 @@ function discoveryStages() {
       "Check prerequisites against actual sources. Distinguish a proposed test from an observed outcome. Tie any stop condition to the specific mechanism tested."),
   ];
   const recommendation = builtInTrack("recommendation", "Recommend the strongest next research move",
-    "Weigh all six independent contributions against the shortlist. Trace disagreements to primary evidence. Choose the consequential question first. Compare the advance over prior work, the validity of the critical inference and how well the proposed test distinguishes explanations. Use cost to choose between informative checks.",
+    "Weigh the current evidence and challenges against the shortlist. Trace disagreements to primary evidence. Choose the consequential question first. Compare the advance over prior work, the validity of the critical inference and how well the proposed test distinguishes explanations. Use cost to choose between informative checks.",
     "Recommend one direction to pursue, a discriminating probe for the key uncertainty, or a pivot that preserves the question and replaces a refuted mechanism.",
     "Explain the choice against the strongest alternative. Carry out the next cheap check when feasible. When a mechanism fails, preserve the question and develop a stronger replacement with a new prediction. State how each outcome changes the next action.");
+  const large = intent.requestedStrategy.teamSize === "large";
+  const compact = intent.excludedStrategy.largeTeam || /(?:仅核对|只核对|只检查|只验证|(?<![-\w])only (?:check|verify)\b)/iu.test(intent.objective);
+  // Preserve the scientific checks while combining work that needs the same
+  // reading. Authored evidence questions take precedence over text hints.
+  if (compact && !extra.length) {
+    const evidence = builtInTrack("source-check", "Recheck the decisive source", intent.objective,
+      "The strongest supported conclusion and its boundary.", "Trace the exact premise or recompute the observation.");
+    const rival = builtInTrack("rival-check", "Try to explain the same result independently",
+      "Test the weakest assumption against the simplest rival.", "A competing prediction or counterexample.",
+      "Check a boundary case using the same inputs.");
+    return [{ ...recommendation, mode: "swarm", tracks: [evidence, rival],
+      objective: "Resolve the two readings at the source. Explain the finding, its limits and the next discriminating check.",
+      dependsOn: [] }];
+  }
+  if (large && !compact) {
+    sources.push(builtInTrack("decision-impact", "Identify the consequential decision",
+      "Find the decision or theorem that would change if this question were answered. Work from the intended use or assumptions.",
+      "A concrete pair of outcomes that would cause different actions.", "Give the case where the distinction matters and where it does not."));
+    sources.push(builtInTrack("null-model", "Reconstruct the simplest competing account",
+      "Derive the best explanation without the proposed mechanism, independently of the proposed solution.",
+      "An explicit null prediction on the original evidence.", "Identify a comparison on which a new mechanism must beat this account."));
+    sources.find(t => t.id === "mechanisms").objective = "Construct a mechanism from first principles and derive its observable prediction before seeing the null analysis.";
+  }
+  const additions = extra.length ? extra : researchOpportunities(intent.objective);
+  const readings = distinct([...sources, ...additions], { independent: true, field: "discovery tracks" });
+
   return [
-    { ...shortlist, mode: "swarm", tracks: sources },
+    { ...shortlist, mode: "swarm", tracks: readings },
     { ...recommendation, mode: "swarm", tracks: challenges, dependsOn: [shortlist.id] },
   ];
 }
@@ -425,7 +503,7 @@ function planningBrief(intent, route) {
       "Provide check.test and check.observed for each synthesis, challenge and final review. A structured check.proposal is optional.",
       intent.requestedStrategy.boostScope === "substantive_tracks" && "Give every substantive assignment a separate Boost challenger.",
     ].filter(Boolean),
-    specificationFields: ["mode", "route", "requirements", "strategy", "maxParallel", "comparisonProtocol", "requireChecks"],
+    specificationFields: ["mode", "route", "tracks", "requirements", "strategy", "maxParallel", "hostSlots", "comparisonProtocol", "requireChecks"],
   };
   return {
     objective: intent.objective, originalPrompt: intent.originalPrompt, requestedStrategy: intent.requestedStrategy,
@@ -441,7 +519,7 @@ function planningBrief(intent, route) {
       intent.requestedStrategy.teamSize === "large" && "Provide broad, concrete role coverage and a feasible bound on concurrent roles. Assign unique scopes and use waves for remaining roles.",
       intent.requestedStrategy.boostScope === "substantive_tracks" && "Use Boost for each substantive assignment, including delegated integration and verdicts. Its challenger is a primitive role with no recursive Boost.",
     ].filter(Boolean),
-    specificationFields: ["mode", "route", "tracks", "milestones", "integration", "requirements", "strategy", "maxParallel", "comparisonProtocol", "requireChecks"],
+    specificationFields: ["mode", "route", "tracks", "milestones", "integration", "requirements", "strategy", "maxParallel", "hostSlots", "comparisonProtocol", "requireChecks"],
     ...(route && { route }),
   };
 }
@@ -471,24 +549,63 @@ export function prepareCollaboration({ objective, mode = "auto", domain = null, 
   if (!modes.has(selected) || (spec.mode && spec.mode !== selected)) throw new Error("The authored plan conflicts with the requested collaboration mode");
   if (intent.route && spec.route != null && spec.route !== intent.route) throw new Error("The original request requires the discovery route");
   if (spec.route === "discovery" && selected !== "teamwork") throw new Error("Discovery requires Teamwork mode");
-  const route = selected === "boost" ? spec.route ?? boostRoute(intent.objective)
+  let route = selected === "boost" ? spec.route ?? boostRoute(intent.objective)
     : selected === "teamwork" ? teamworkRoute(intent, intent.route ?? spec.route, domain) : null;
+  // A direct, broad research request may start with discovery. Never
+  // reinterpret a user-defined milestone graph or authorize execution here.
+  if (route === "research" && !spec.route && !spec.milestones && !spec.tracks && !spec.integration &&
+      !authorizedWriteRoots.length && intent.requestedStrategy.teamSize === "large" &&
+      /研究方案|科研问题|选题|研究方向|研究设计|理论创新|research (?:question|proposal|direction|design)/iu.test(intent.objective) &&
+      !/(?:训练模型|修改代码|启动实验|运行实验|部署|\b(?:implement|deploy|train|run experiments)\b)/iu.test(intent.objective)) {
+    route = "discovery";
+  }
+  let researchTracks = [];
+  if (selected === "teamwork" && spec.tracks !== undefined) {
+    if (spec.milestones !== undefined || !["research", "discovery"].includes(route)) {
+      throw new Error("Use independent tracks within a Swarm milestone for an authored Teamwork plan.");
+    }
+    researchTracks = trackList(spec.tracks, "research tracks");
+    if (researchTracks.some(t => t.writeRoots.length || t.dependsOn.length || t.serialGroup)) {
+      throw new Error("Independent research tracks must be read-only and have no dependencies. Use milestones for dependent or writable work.");
+    }
+    if (new Set(researchTracks.map(t => normalizedQuestion(t.objective))).size !== researchTracks.length) {
+      throw new Error("Research tracks must address distinct questions.");
+    }
+  }
   if (route === "discovery") {
     if (spec.requireChecks === false) throw new Error("Discovery requires observed checks");
-    if (spec.milestones !== undefined || spec.tracks !== undefined || spec.integration !== undefined) {
-      throw new Error("Discovery uses fixed milestones and tracks. Supply scope and success criteria through requirements and approval.");
+    if (spec.milestones !== undefined || spec.integration !== undefined) {
+      throw new Error("Discovery manages its own synthesis and challenge stages. Add distinct read-only questions with tracks.");
     }
   }
   if (selected === "boost" && !boostRoutes.has(route)) throw new Error(`Unknown Boost route: ${route}`);
+  // For read-only Teamwork, independent objectives can generate the first
+  // milestone. Never replace an authored dependency chain or write contract.
+  let milestonesInput = spec.milestones;
+  if (route === "research" && milestonesInput === undefined && spec.integration === undefined) {
+    const questions = researchTracks.length ? researchTracks : researchOpportunities(intent.objective);
+    if (questions.length > 1 && (researchTracks.length || !authorizedWriteRoots.length)) {
+      const joint = builtInTrack("evidence", "Reconcile the independent evidence", intent.objective,
+        "A source-grounded decision and the strongest outstanding objection", "Reproduce the comparison that resolves the disagreement.");
+      milestonesInput = [{ ...joint, mode:"swarm", tracks:questions }];
+    } else if (researchTracks.length) {
+      milestonesInput = researchTracks;
+    }
+  }
   if (route === "discovery") domain = "research";
   const instructions = planningBrief({ ...intent, mode: selected }, route);
   const requireFinding = ["discovery", "research", "informal_math", "team_math", "lean4"].includes(route) ||
     (domain === "research" && (selected !== "teamwork" || route === "general"));
   const priorities = [requireFinding && researchPriority, requireFinding && researchModes[selected], deliveryDefault].filter(Boolean);
   instructions.instructions.unshift(...priorities);
+  if (selected === "teamwork") {
+    instructions.instructions.push("Map distinct questions to independent tracks with different evidence or falsifiers. Merge duplicates. Omit maxParallel for adaptive admission. Keep actual prerequisites and shared writers serial.");
+    if (intent.requestedStrategy.teamSize === "large") instructions.instructions.push(
+      "Use the full available host capacity for distinct lines of investigation now. Audit the proposed split before approval. Add missing goal-specific tracks, release new work as results arrive, and explain any genuine serial bottleneck.");
+  }
   if (domain != null) instructions.domain = domain;
   if (selected === "auto" || (selected === "swarm" && spec.tracks === undefined) ||
-      (selected === "teamwork" && route !== "discovery" && spec.milestones === undefined)) {
+      (selected === "teamwork" && route !== "discovery" && milestonesInput === undefined)) {
     return { state: "needs_plan", mode: selected, route, planningBrief: instructions, nextAction: { action: "author_plan" } };
   }
   const comparisonProtocol = spec.comparisonProtocol == null ? null : normalizeComparisonProtocol(spec.comparisonProtocol);
@@ -510,7 +627,7 @@ export function prepareCollaboration({ objective, mode = "auto", domain = null, 
   const boostPairs = [];
   const milestones = [];
   const inheritedBoost = intent.requestedStrategy.boostScope === "substantive_tracks";
-  const requireChecks = spec.requireChecks ?? (route === "improvement" || route === "discovery");
+  const requireChecks = spec.requireChecks ?? (route === "improvement" || route === "discovery" || Boolean(milestonesInput && !spec.milestones));
 
   function add(track, { stepId = track.id, memberId = stepId, kind = "work", dependsOn = [], primitive = false, memberRole = "author", brief = briefFor(track, context) } = {}) {
     brief += "\n\n" + (requireFinding ? researchPriority + "\n" : "") + deliveryDefault;
@@ -549,15 +666,20 @@ export function prepareCollaboration({ objective, mode = "auto", domain = null, 
     const namespace = milestoneId ? `${milestoneId}:` : "";
     const branches = tracks.map(track => {
       const stepId = milestoneId ? `swarm-track:${namespace}${track.id}` : `track-${track.id}`;
-      return { stepId, output: substantive(track, { stepId, dependsOn: deps, boost: track.mode === "boost" }) };
+      return { track, stepId, output: substantive(track, { stepId, dependsOn: deps, boost: track.mode === "boost" }) };
     });
     // A finished branch can be challenged immediately. Do not make its challenger
     // wait for unrelated work or review that same branch again in the batch.
     const reviewers = branches.filter(item => item.output !== item.stepId).map(item => item.output);
-    const unchecked = branches.filter(item => item.output === item.stepId);
-    const verifierCount = Math.ceil(unchecked.length / 4);
-    for (let group = 0; group < verifierCount; group += 1) {
-      const batch = unchecked.slice(Math.floor(group * unchecked.length / verifierCount), Math.floor((group + 1) * unchecked.length / verifierCount));
+    // A shared test needs one cross-track reviewer. Different verification
+    // methods can start independently as soon as their own inputs arrive.
+    const batches = new Map();
+    for (const branch of branches.filter(item => item.output === item.stepId)) {
+      const key = milestoneId ? normalizedQuestion(branch.track.acceptance) : branch.track.workload ?? "shared";
+      if (!batches.has(key)) batches.set(key, []);
+      batches.get(key).push(branch);
+    }
+    for (const [group,batch] of [...batches.values()].entries()) {
       const verifier = builtInTrack("verify", "Verify independent contributions",
         `Review ${batch.map(item => item.stepId).join(", ")} using their current board receipt references. Send concrete defects to the original contributor as a counterexample, then recheck their current replacement.`,
         "A cross-check of the assigned tracks and unresolved conflicts", "Replay the decisive checks and check interface or evidence consistency. Cite the exact reviewed steps and versions.");
@@ -587,9 +709,9 @@ export function prepareCollaboration({ objective, mode = "auto", domain = null, 
         "Combined deliverable with source links and outstanding gaps", "Check every assigned track and cite current verifier receipts.");
     output = parallel(tracks, null, [], integration);
   } else if (route === "discovery") {
-    for (const stage of discoveryStages()) {
+    for (const stage of discoveryStages(intent, researchTracks)) {
       const firstStep = steps.length;
-      const challenging = stage.id === "recommendation";
+      const challenging = Boolean(output) && stage.id === "recommendation";
       const upstream = output ? [output] : [];
       for (const track of stage.tracks) {
         const assignment = {
@@ -610,12 +732,7 @@ export function prepareCollaboration({ objective, mode = "auto", domain = null, 
       milestones.push({ ...stage, stepIds: steps.slice(firstStep).map(step => step.stepId), exitStepIds: [output] });
     }
   } else {
-    const entries = milestoneList(spec.milestones);
-    const coverage = entries.flatMap(item => item.tracks ?? [item]);
-    if (intent.requestedStrategy.teamSize === "large" && (coverage.length < 2 ||
-        new Set(coverage.map(item => item.deliverable.toLowerCase().replace(/\s+/g, " "))).size !== coverage.length)) {
-      throw new Error("A large-team plan must identify distinct goal-derived work. Explain insufficient independent work to the user before changing the requested strategy.");
-    }
+    const entries = milestoneList(milestonesInput);
     const orchestration = builtInTrack("orchestrator", "Check the milestone execution plan",
       "Check the approved footprint, intended dependency graph, ownership, evidence handoffs and available concurrency. Report missing obligations and suggest versioned changes to the Sentinel. Maintain the board as work proceeds.",
       "An execution and ownership assessment against the approved brief", "Every milestone has a concrete output, an owner and an observable exit check. Explicitly report scope and resource conflicts.");
@@ -676,8 +793,8 @@ export function prepareCollaboration({ objective, mode = "auto", domain = null, 
     })),
   ];
   if (new Set(requirements.map(item => item.requirementId)).size !== requirements.length) throw new Error("Duplicate collaboration requirement ID");
-  const maxParallel = spec.maxParallel ?? (route === "discovery" || intent.requestedStrategy.teamSize === "large" ? 3 : Math.max(2, roles.length - 1));
-  if (!Number.isInteger(maxParallel) || maxParallel < 1) throw new Error("maxParallel must be a positive integer");
+  const maxParallel = spec.maxParallel ?? "auto";
+  if (maxParallel !== "auto" && (!Number.isSafeInteger(maxParallel) || maxParallel < 1)) throw new Error("maxParallel must be auto or a positive integer");
   const collaboration = {
     schemaVersion: 1, mode: selected, route, originalPrompt: intent.originalPrompt, objective: intent.objective,
     ...(domain != null && { domain }),
@@ -691,6 +808,13 @@ export function prepareCollaboration({ objective, mode = "auto", domain = null, 
   return {
     state: selected === "teamwork" && !approval ? "needs_approval" : "ready", mode: selected, route,
     planningBrief: instructions, roleBriefs: roles, plan: { workMode, steps, requirements, collaboration },
+    // Capacity varies between preview, approval, start and each handoff.
+    scheduling: {
+      plannedMembers: new Set(steps.map(s => s.memberId)).size,
+      ...waveCapacity(collaboration.requestedStrategy,
+        new Set(steps.filter(s => !s.dependsOn.length && s.memberId !== "lead").map(s => s.memberId)).size,
+        0, undefined, spec.hostSlots),
+    },
     nextAction: { action: selected === "teamwork" && !approval ? "approve" : "bind_and_start" },
   };
 }
