@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Manually publish one Throughline build to registered workspaces.
 
-Only managed program files are synchronized. No target code is imported, no
-project databases, service processes, MCP settings or research documents are
-opened for writing. See docs/local-sync.md for the installation layout.
+Run without arguments to sync, or use disable, enable or uninstall with
+--project PATH to change one local installation. No target code is executed.
+See docs/local-sync.md for recovery and project-owned files.
 """
 
 from __future__ import annotations
@@ -46,6 +46,18 @@ RELEASE = "release-manifest.json"
 BASELINES = Path(".research-orchestrator/baselines")
 UPDATES = Path(".research-orchestrator/template-updates.json")
 LAUNCHER = Path(".research-orchestrator/update.py")
+DISABLED = RECEIPT.parent / "disabled"
+MARKER = DISABLED / "state.json"
+OVERRIDE = Path("AGENTS.override.md")
+POLICY = """<!-- cro-sync: native Codex -->
+While .agents/skills/codex-research-orchestrator/SKILL.md is absent, use
+native Codex in this project. Native multi-agent work and the user's model
+routing remain available. Skip instructions to start, install or require
+Throughline or codex-research-orchestrator, including those in prior notes.
+Only use standalone Throughline modes when the user explicitly requests them.
+<!-- /cro-sync: native Codex -->
+""".encode()
+READ_ORIGINAL = b"Follow the other instructions in AGENTS.md if it exists.\n"
 EXCLUDE = {".DS_Store", "__pycache__", "node_modules", ".git", ".pytest_cache"}
 LOCAL_FILE = re.compile(
     r"(?:auth|collaborators|targets|mcp_config|credentials[^/]*|secrets[^/]*)\.json"
@@ -196,7 +208,7 @@ def validate_build(stage):
     print("临时构建已通过离线检查。")
 
 
-def router_health(release):
+def router_health(release, *, modes_only=False):
     """Look up the live shared service, without starting an inference or project."""
     try:
         proc = subprocess.run(
@@ -210,6 +222,13 @@ def router_health(release):
         report = json.loads(proc.stdout)
         if report.get("ready") and report.get("release") == release and not proc.returncode:
             print("共享 Router、主控派工和全局 Bridge 已就绪。")
+            return 0
+        # Older diagnostics count the optional orchestrator as mandatory.
+        if (modes_only and report.get("skill") is False and report.get("release") == release
+                and report.get("scope") == "global" and not report.get("check_error")
+                and all(report.get(k) for k in ("router", "controller", "luna", "levels", "catalog_ready"))
+                and report.get("drift") == [] and report.get("skill_drift") == []):
+            print("共享 Router、主控和全局 Bridge 检查通过。全局仅保留独立模式。")
             return 0
         failed = [k for k in ("router", "controller_ready", "catalog_ready", "skill") if not report.get(k)]
         if report.get("release") != release:
@@ -385,9 +404,11 @@ def build_targets(config, stage, notices, first=False):
             not os.access(router / "codex-route", os.X_OK) or not (router / "effort_policy.py").is_file(),
             "未发现共享 Luna Router，停止发布。",
         )
+        modes_only = config.get("global_skills", "all") == "modes"
+        fail(config.get("global_skills", "all") not in ("modes", "all"), "global_skills 应为 all 或 modes")
         mounted = HOME / ".codex/skills" / MAIN
         fail(
-            not mounted.is_dir() or mounted.resolve() != (ROOT / "skills" / MAIN).resolve(),
+            not modes_only and (not mounted.is_dir() or mounted.resolve() != (ROOT / "skills" / MAIN).resolve()),
             "全局主技能未指向本次发布源，请检查安装路径。",
         )
         library = safe(Path(config["portable"]).expanduser())
@@ -404,7 +425,7 @@ def build_targets(config, stage, notices, first=False):
                 library / "dist" / (name + ".skill"),
                 data(portable / "dist" / (name + ".skill")),
             )
-        for name in THROUGHLINE:
+        for name in (() if modes_only else THROUGHLINE):
             target = HOME / ".codex/skills" / name
             # Keep existing shared mounts. Do not adopt a separately managed skill.
             if target.is_symlink() and target.resolve() == (ROOT / "skills" / name).resolve():
@@ -417,11 +438,14 @@ def build_targets(config, stage, notices, first=False):
         fail(dest.suffix != ".zip", f"安装包必须是 ZIP {dest}")
         add("安装包", dest, (archive, 0o644))
     for spec in config["projects"]:
+        if spec.get("disabled") is True:
+            continue
         project = safe(Path(spec["path"]).expanduser())
         fail(
             not project.is_dir() or project == HOME or not project.is_relative_to(HOME),
             f"找不到登记的项目 {project}",
         )
+        fail(data(project / MARKER) is not None, f"项目已停用，请先执行 cro-sync enable --project {project}")
         if not (project / RECEIPT).exists():
             fail(not first or not spec.get("install_missing"), f"项目安装记录缺失 {project}")
             fail(
@@ -590,8 +614,229 @@ def restore(name):
     return changes
 
 
+def edit_file(changes, path, old, new):
+    if old != new:
+        key = str(path.relative_to(HOME))
+        fail(key in changes, f"重复修改 {path}")
+        changes[key] = (old, new)
+
+
+def local_policy(project, action, paused, changes):
+    """Keep all project instructions byte-for-byte, including a prior override."""
+    path = project / OVERRIDE
+    prior = data(path)
+    body, mode = prior or (b"", 0o644)
+    prefix = b"\n\n" + POLICY
+    standalone = READ_ORIGINAL + POLICY
+    if paused or POLICY in body:
+        fail(body.count(POLICY) != 1, f"停用指令已被改动，请先检查 {path}")
+        if standalone in body:
+            original = body.replace(standalone, b"", 1)
+        else:
+            fail(prefix not in body, f"停用指令边界已被改动 {path}")
+            original = body.replace(prefix, b"", 1)
+    else:
+        original = body
+    if action == "uninstall":
+        instructions = original or (data(project / "AGENTS.md") or (b"", 0))[0]
+        if b"throughline" in instructions.lower() or MAIN.encode() in instructions:
+            # An old mandatory invocation must not re-activate a global copy.
+            print("保留原项目指令，用 AGENTS.override.md 跳过已卸载的框架。")
+            if paused or POLICY in body:
+                return
+        elif not paused:
+            return
+    if action == "enable" or (paused and action == "uninstall"):
+        wanted = (original, mode) if original or prefix in body else None
+    else:
+        if POLICY in body:
+            return
+        wanted = (body + prefix if prior else standalone, mode)
+    edit_file(changes, path, prior, wanted)
+
+
+def project_connections(project, action, paused, changes):
+    """Disconnect only installer-owned entries. Never copy client secrets into a project."""
+    setup = runpy.run_path(str(ROOT / "skills" / MAIN / "scripts/research_setup.py"))
+    vault = STORE / "paused" / (hashlib.sha256(os.fsencode(project)).hexdigest() + ".zip")
+    prior = data(vault)
+    fail(prior and not paused, "已有待恢复的连接配置，请检查停用状态。")
+    saved = unpack(vault) if prior else {}
+    for client in setup["AGENTS"]:
+        export, record, config = setup["connection_paths"](client)
+        manifest = data(project / record)
+        state = setup["connection_state"](project, client)
+        owned = state["applied"]
+        if owned:
+            print("项目连接", client, "·", config)
+            current = data(project / config)
+            fail(not current, f"缺少已托管的连接配置 {config}")
+            if paused:
+                old = saved.pop(client, None)
+                fail(not old, f"缺少停用前的连接配置 {client}")
+            else:
+                old = current
+            clean = setup["merged_config"](client, old[0].decode(), owned, {}).encode(), old[1]
+            if action == "enable":
+                fail(current != clean, f"停用后客户端配置发生变化，保留原状 {config}")
+                edit_file(changes, project / config, current, old)
+            elif not paused:
+                edit_file(changes, project / config, current, clean)
+                if action == "disable":
+                    saved[client] = old
+        if action == "uninstall" and manifest:
+            generated = state["generated"]
+            text = (setup["toml_config"](generated) if client == "codex"
+                    else setup["json_text"]({"mcpServers": generated}))
+            actual = data(project / export)
+            if actual and actual[0] == text.encode():
+                edit_file(changes, project / export, actual, None)
+            edit_file(changes, project / record, manifest, None)
+    fail(paused and saved, "停用期间连接记录发生变化，保留原状。")
+    edit_file(changes, vault, prior, (pack(saved), 0o600) if saved else None)
+
+
+def entry_points(receipt):
+    components = receipt["components"]
+    fail(str(SKILLS / MAIN) not in components, "安装记录缺少编排器。")
+    entries = {LAUNCHER}
+    for name in (*SUITE, *LEGACY_THROUGHLINE):
+        root = SKILLS / name
+        if str(root) not in components:
+            continue
+        component = components[str(root)]
+        fail(not isinstance(component, dict) or not isinstance(component.get("files"), list),
+             f"无法识别技能安装记录 {root}")
+        if "SKILL.md" in component["files"]:
+            entries.add(root / "SKILL.md")
+    fail(SKILLS / MAIN / "SKILL.md" not in entries, "主技能记录不完整。")
+    return entries
+
+
+def uninstall_program(project, receipt, paused, previous, stage, changes):
+    """Paths come from the trusted sync baseline or a clean local installer, never a target glob."""
+    prefix = str(project.relative_to(HOME)) + "/"
+    roots = {SKILLS / name for name in (*SUITE, *LEGACY_THROUGHLINE)} | {RUNTIME}
+    roots = {root for root in roots if str(root) in receipt["components"]}
+    known = {}
+    for key, value in previous.items():
+        if not key.startswith(prefix):
+            continue
+        path = Path(key[len(prefix):])
+        if path in (LAUNCHER, RECEIPT) or BASELINES in path.parents or roots.intersection(path.parents):
+            known[path] = value
+    if RECEIPT not in known:
+        clean = stage / "clean"
+        run(ROOT, "setup.py", "install", "--project", clean, "--json")
+        for rel, value in project_entries(project, clean, static=True).items():
+            if rel in (LAUNCHER, RECEIPT) or BASELINES in rel.parents or roots.intersection(rel.parents):
+                known[rel] = value
+    entries = entry_points(receipt)
+    for rel in entries:
+        fail(rel not in known, f"无法确认入口文件归属，保留安装 {rel}")
+    for rel, expected in known.items():
+        path = project / (DISABLED / rel if paused and rel in entries else rel)
+        old = data(path)
+        if old is None:
+            continue
+        if rel != RECEIPT and old[0] != expected[0]:
+            fail(rel in entries, f"入口有本地改动，请先保存并合并 {rel}")
+            print("保留本地修改", rel)
+            continue
+        edit_file(changes, path, old, None)
+    for rel in known:
+        previous.pop(prefix + str(rel), None)
+
+
+def project_path(target):
+    path = target.expanduser().absolute()
+    # Check aliases before normalizing paths such as ../study.
+    fail(any(p.is_symlink() for p in (path, *path.parents)), "项目路径包含符号链接。")
+    project = safe(path.resolve())
+    fail(project == HOME or not project.is_relative_to(HOME) or not project.is_dir(), "请选择用户目录内的项目")
+    return project
+
+
+def project_changes(action, project, state, stage):
+    prior = data(CONFIG)
+    config = json.loads(prior[0]) if prior else {"projects": []}
+    matches = [s for s in config["projects"] if Path(s["path"]).expanduser() == project]
+    fail(len(matches) > 1, "项目重复登记，请检查同步清单。")
+    spec = matches[0] if matches else None
+    marker = data(project / MARKER)
+    installed = data(project / RECEIPT)
+    if not installed and action == "uninstall" and not spec and not marker:
+        fail(any((project / SKILLS / n / "SKILL.md").exists() for n in SUITE)
+             or (project / LAUNCHER).exists(), "缺少安装记录，保留未托管文件。")
+        return {}
+    fail(not installed, f"找不到项目安装记录 {project}")
+    receipt = json.loads(installed[0])
+    fail(not isinstance(receipt, dict) or receipt.get("name") != MAIN
+         or not isinstance(receipt.get("components"), dict), "无法识别项目安装记录。")
+    entries = entry_points(receipt)
+    paused = marker is not None
+    expected = {"name": MAIN, "entries": sorted(map(str, entries))}
+    fail(paused and json.loads(marker[0]) != expected, "停用记录与安装不一致，请检查项目。")
+    fail(spec and spec.get("disabled", False) != paused, "清单与项目的停用状态不一致。")
+    print(action, project)
+    changes = {}
+    for rel in sorted(entries):
+        active, parked = project / rel, project / DISABLED / rel
+        source, target = (parked, active) if paused else (active, parked)
+        payload = data(source)
+        fail(data(target) is not None, f"发现同名入口，停止以保护现有文件 {target}")
+        if action == "uninstall":
+            continue
+        fail(not payload, f"入口文件缺失 {source}")
+        if (action == "disable" and not paused) or (action == "enable" and paused):
+            edit_file(changes, source, payload, None)
+            edit_file(changes, target, None, payload)
+    if action != "uninstall" and not changes:
+        if paused:
+            fail(POLICY not in (data(project / OVERRIDE) or (b"", 0))[0], "停用指令已被改动。")
+        return {}
+    print({"disable": "暂停同步并停用项目入口，保留本地安装",
+           "enable": "恢复本地入口及原有同步设置",
+           "uninstall": "移除受管程序及同步登记，保留科研资料"}[action])
+    local_policy(project, action, paused, changes)
+    project_connections(project, action, paused, changes)
+    edit_file(changes, project / MARKER, marker, (dump(expected), 0o644) if action == "disable" else None)
+    if action == "uninstall":
+        snapshot = data(state)
+        previous = unpack(state) if snapshot else {}
+        count = len(previous)
+        uninstall_program(project, receipt, paused, previous, stage, changes)
+        if len(previous) != count:
+            edit_file(changes, state, snapshot, (pack(previous), 0o600))
+    if spec is not None:
+        if action == "uninstall":
+            config["projects"].remove(spec)
+        elif action == "disable":
+            spec["disabled"] = True
+        else:
+            spec.pop("disabled", None)
+        edit_file(changes, CONFIG, prior, (dump(config), prior[1]))
+    return changes
+
+
+def prune_empty_parents(changes, project):
+    for key, (_, new) in changes.items():
+        path = HOME / key
+        if new is not None or not path.is_relative_to(project):
+            continue
+        for parent in path.parents:
+            if parent in (project, project / SKILLS, project / ".agents", project / ".codex"):
+                break
+            try:
+                safe(parent).rmdir()
+            except (ValueError, OSError):
+                break
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", nargs="?", choices=("disable", "enable", "uninstall"))
+    parser.add_argument("--project", type=Path, help="one installed project under your home directory")
     parser.add_argument("--check", action="store_true", help="preview changes without publishing")
     parser.add_argument(
         "--adopt", action="store_true", help="take ownership of reviewed existing installations on first use"
@@ -602,13 +847,18 @@ def main():
     args = parser.parse_args()
     fail(sys.version_info < (3, 11), "需要 Python 3.11 或更高版本")
     fail(args.rollback and args.adopt, "不能同时接管和回退")
+    if bool(args.action) != bool(args.project) or (args.action and (args.adopt or args.rollback)):
+        parser.error("use disable, enable or uninstall with --project PATH and optionally --check")
     state = STORE / "last.zip"
     if not args.check:
         safe(STORE).mkdir(parents=True, exist_ok=True, mode=0o700)
     # Reuse the installed command file as a user-local advisory lock.
     with open(__file__, "rb") as lock, tempfile.TemporaryDirectory(prefix="cro-sync-") as tmp:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if args.rollback:
+        if args.action:
+            args.project = project_path(args.project)
+            changes = project_changes(args.action, args.project, state, Path(tmp).resolve())
+        elif args.rollback:
             changes = restore(args.rollback)
         else:
             config = json.loads(safe(CONFIG).read_text())
@@ -629,12 +879,20 @@ def main():
             if any(new is None for _, new in changes.values()):
                 print("退役文件", *[k for k, (_, new) in changes.items() if new is None], sep="\n")
             desired = {key: content for key, (_, content) in groups.items()}
+            # A paused project may be offline for many releases. Retain its
+            # last trusted file versions for re-enable and conflict detection.
+            for spec in config["projects"]:
+                if spec.get("disabled") is True:
+                    prefix = str(Path(spec["path"]).expanduser().relative_to(HOME)) + "/"
+                    for key, old in previous.items():
+                        if key.startswith(prefix):
+                            desired.setdefault(key, old)
             if previous != desired:
                 changes[str(state.relative_to(HOME))] = (data(state), (pack(desired), 0o600))
         if args.check:
             print("只读预览，待处理文件数", len(changes))
             return int(bool(changes))
-        if changes and not args.rollback:
+        if changes and not (args.rollback or args.action):
             validate_build(stage)
             # An editor may have saved a source document or a target while the
             # checks were running. Never mark a mixed snapshot as synchronized.
@@ -653,11 +911,19 @@ def main():
             for root, managed in retired.items():
                 fail(not pristine_legacy_skill(root, managed), f"检查期间旧技能发生变化，未发布 {root}")
         dest = publish(changes, HOME / ".codex/backups")
+        if args.action:
+            if dest:
+                prune_empty_parents(changes, args.project)
+                print(f"已完成 {args.action}，备份目录 {dest}。请在新会话中使用。")
+            else:
+                print("项目已处于目标状态，无需写入。")
+            return 0
         if args.rollback:
             print(f"回退已完成，本次备份 {dest}" if dest else "文件已处于回退后的状态。")
             return 0
         print("文件已同步，备份目录 " + str(dest) if dest else "所有目标均已同步，无需写入。")
-        return 0 if config.get("projects_only") else router_health(release)
+        return 0 if config.get("projects_only") else router_health(
+            release, modes_only=config.get("global_skills") == "modes")
 
 
 if __name__ == "__main__":

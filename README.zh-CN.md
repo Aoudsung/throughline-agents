@@ -86,6 +86,8 @@ python3 setup.py workbench --project ../my-project --open
 
 已配置多项目同步的维护者，在决定更新时运行一次 [`cro-sync`](docs/local-sync.md)。它使用本机维护源，保留备份，不定时推送。
 
+只想让某个项目使用原生 Codex，可以在该项目中运行 `cro-sync disable --project .`，然后新开会话。用 `enable` 恢复，用 `uninstall` 移除项目内的框架。三者都会保留科研资料和原生多智能体能力。[预览、备份与恢复](docs/local-sync.md#只调整一个项目)
+
 单独安装的项目可在**项目目录**使用原更新入口。`--check` 只预览，第二条命令执行更新。
 
 ```sh

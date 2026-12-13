@@ -1040,6 +1040,8 @@ def merged_config(client, old, owned, desired):
                 raise SetupError("Unmanaged MCP name collision: " + name)
         if owned and any(parsed.get("mcp_servers", {}).get(name) != entry for name, entry in owned.items()):
             raise SetupError("Managed Codex entries no longer match their ownership record")
+        if not desired:
+            return base
         block = "\n" + BEGIN + "\n" + toml_config(desired).rstrip("\n") + "\n" + END + "\n"
         new = prefix + block + suffix if owned else base + block
         tomllib.loads(new)
@@ -2129,6 +2131,10 @@ def main(argv=None):
         project = project.resolve()
         if project.exists() and not project.is_dir():
             raise SetupError("--project must be a directory")
+        if args.command in {"install", "update", "connect", "init"} and (
+            project / ".research-orchestrator/disabled/state.json"
+        ).exists():
+            raise SetupError("Throughline is disabled here. Run cro-sync enable --project PATH first.")
         if args.command == "focus":
             show_focus(args, project, structured)
             return 0

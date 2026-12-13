@@ -87,6 +87,8 @@ A question is enough to begin. Ask for a specific mode when you want to shape th
 
 For multiple registered projects, run [`cro-sync`](docs/local-sync.md) when you want to publish your local source. It backs up managed changes and runs only on demand.
 
+To use native Codex in one project, run `cro-sync disable --project .` there and open a new session. Use `enable` to resume or `uninstall` to remove the local framework. All three preserve research data and native multi-agent support. [Preview and recovery](docs/local-sync.md#只调整一个项目)
+
 For a standalone installation, run these commands in the **project folder**. The first previews changes. The second installs from GitHub `main`.
 
 ```sh

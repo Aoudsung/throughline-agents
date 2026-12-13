@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Pause, resume or remove one project with `cro-sync disable`, `enable` or `uninstall` and `--project PATH`. Each action supports `--check` and backup-based recovery. Paused projects stay out of normal updates.
+- Set `global_skills` to `modes` to keep the three standalone modes and Bridge up to date after removing the global orchestrator.
+
 ## v1.11.0 — Adaptive Teamwork
 
 - Use `$throughline-boost`, `$throughline-swarm` and `$throughline-teamwork`. The Bridge accepts legacy spellings and keeps saved run IDs and bindings.
